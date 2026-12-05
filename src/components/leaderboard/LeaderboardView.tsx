@@ -11,8 +11,7 @@ import {
 } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { mockLeaderboard as initialLeaderboard, mockQuizzes } from "@/data/mock";
-import { LeaderboardEntry } from "@/types";
+import { LeaderboardEntry, Quiz } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -24,7 +23,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Trophy, Clock, Search, ArrowRight, Zap, Loader2 } from "lucide-react";
+import { Trophy, Clock, Search, ArrowRight, Zap, Loader2, Lock } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { LeaderboardMotionPreview } from "@/components/leaderboard/LeaderboardMotionPreview";
 import { createClient } from "@/lib/client";
@@ -118,74 +117,125 @@ function BoardSkeleton() {
 export function LeaderboardView() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, isLoading: authLoading, user } = useAuth();
 
   const urlQuizId = searchParams.get("quizId");
-  const selectedQuizId = urlQuizId || mockQuizzes[0]?.id || "1";
 
+  const [quizzes, setQuizzes] = useState<Quiz[]>([]);
+  const [quizzesLoading, setQuizzesLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
+  const [requiresAuth, setRequiresAuth] = useState(false);
   const [storedEntries, setStoredEntries] = useState<{
     quizId: string;
     entries: LeaderboardEntry[];
-  }>({ quizId: selectedQuizId, entries: [] });
+  }>({ quizId: "", entries: [] });
   const supabase = useMemo(() => createClient(), []);
 
-  const loadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const itemRefs = useRef(new Map<string, HTMLLIElement>());
   const lastLeft = useRef(new Map<string, number>());
 
-  // First load: show the loader briefly
+  // Fetch published quizzes from Supabase API
   useEffect(() => {
-    const t = setTimeout(() => setLoading(false), 900);
-    return () => clearTimeout(t);
+    let active = true;
+
+    async function fetchQuizzes() {
+      try {
+        const res = await fetch("/api/quizzes");
+        const json = await res.json();
+        if (active && res.ok && json.success && Array.isArray(json.data)) {
+          setQuizzes(json.data);
+        }
+      } catch (err) {
+        console.error("Failed to fetch quizzes for leaderboard:", err);
+      } finally {
+        if (active) setQuizzesLoading(false);
+      }
+    }
+
+    void fetchQuizzes();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  useEffect(
-    () => () => {
-      if (loadTimer.current) clearTimeout(loadTimer.current);
-    },
-    []
-  );
+  const selectedQuizId = useMemo(() => {
+    if (urlQuizId && quizzes.some((q) => q.id === urlQuizId)) {
+      return urlQuizId;
+    }
+    const firstLive = quizzes.find((q) => !q.availability || q.availability === "live");
+    return urlQuizId || firstLive?.id || quizzes[0]?.id || "";
+  }, [urlQuizId, quizzes]);
 
   const selectedQuiz = useMemo(() => {
     return (
-      mockQuizzes.find((q) => q.id === selectedQuizId) ||
-      mockQuizzes[0] || {
-        id: "1",
+      quizzes.find((q) => q.id === selectedQuizId) ||
+      quizzes[0] || {
+        id: selectedQuizId || "1",
         title: "Quiz",
         description: "",
         category: "General",
         difficulty: "medium" as const,
-        questionCount: 10,
+        questionCount: 0,
         timeLimit: 600,
         createdAt: "",
       }
     );
-  }, [selectedQuizId]);
+  }, [quizzes, selectedQuizId]);
 
   const loadLeaderboard = useCallback(async (isActive?: () => boolean) => {
+    if (!selectedQuizId) return;
     try {
       const res = await fetch(`/api/quizzes/${selectedQuizId}/leaderboard`);
+      if (res.status === 401) {
+        if (!isActive || isActive()) {
+          setRequiresAuth(true);
+          setStoredEntries({ quizId: selectedQuizId, entries: [] });
+        }
+        return;
+      }
       const json = await res.json();
       if ((!isActive || isActive()) && res.ok && json.success && Array.isArray(json.data)) {
+        setRequiresAuth(false);
         setStoredEntries({ quizId: selectedQuizId, entries: json.data });
       }
     } catch (err) {
       console.error("Failed to load leaderboard from database:", err);
+    } finally {
+      if (!isActive || isActive()) {
+        setLoading(false);
+      }
     }
   }, [selectedQuizId]);
 
   useEffect(() => {
     let active = true;
 
-    async function refreshLeaderboard() {
-      await loadLeaderboard(() => active);
+    if (authLoading) return;
+
+    if (!isAuthenticated) {
+      queueMicrotask(() => {
+        if (!active) return;
+        setRequiresAuth(true);
+        setLoading(false);
+      });
+      return;
     }
 
-    if (selectedQuizId) {
-      void refreshLeaderboard();
+    if (!selectedQuizId) {
+      if (!quizzesLoading) {
+        queueMicrotask(() => {
+          if (active) setLoading(false);
+        });
+      }
+      return;
     }
+
+    queueMicrotask(() => {
+      if (!active) return;
+      setLoading(true);
+      void loadLeaderboard(() => active);
+    });
 
     const channel = supabase
       .channel(`leaderboard:${selectedQuizId}`)
@@ -198,7 +248,7 @@ export function LeaderboardView() {
           filter: `quiz_id=eq.${selectedQuizId}`,
         },
         () => {
-          loadLeaderboard(() => active);
+          void loadLeaderboard(() => active);
         }
       )
       .subscribe();
@@ -207,20 +257,11 @@ export function LeaderboardView() {
       active = false;
       void supabase.removeChannel(channel);
     };
-  }, [loadLeaderboard, selectedQuizId, supabase]);
+  }, [authLoading, isAuthenticated, loadLeaderboard, quizzesLoading, selectedQuizId, supabase]);
 
   // Read authoritative leaderboard entries directly from database
   const currentQuizEntries = useMemo(() => {
-    const dbEntries =
-      storedEntries.quizId === selectedQuizId ? storedEntries.entries : [];
-
-    if (dbEntries.length > 0) {
-      return dbEntries;
-    }
-
-    // Default fixtures if no submitted scores yet for this quiz
-    const baseEntries = initialLeaderboard.filter((entry) => entry.quizId === selectedQuizId);
-    return baseEntries.map((entry, index) => ({ ...entry, rank: index + 1 }));
+    return storedEntries.quizId === selectedQuizId ? storedEntries.entries : [];
   }, [selectedQuizId, storedEntries]);
 
   // Towers glide to their new places when the ranking changes
@@ -255,14 +296,12 @@ export function LeaderboardView() {
   const towerHeight = (score: number) =>
     topScore === lowScore ? 300 : 150 + ((score - lowScore) / (topScore - lowScore)) * 250;
 
-  // The signed-in user is matched by display name until entries carry real user ids
-  const isMe = (name: string) => Boolean(user && user.name === name);
-  const myEntry = currentQuizEntries.find((entry) => isMe(entry.userName));
+  const isMe = (entry: LeaderboardEntry) =>
+    Boolean(user && (entry.userId === user.id || entry.userName === user.name));
+  const myEntry = currentQuizEntries.find((entry) => isMe(entry));
 
   const handleSelectQuiz = (quizId: string) => {
     setLoading(true);
-    if (loadTimer.current) clearTimeout(loadTimer.current);
-    loadTimer.current = setTimeout(() => setLoading(false), 800);
     router.push(`/leaderboard?quizId=${quizId}`, { scroll: false });
   };
 
@@ -274,7 +313,26 @@ export function LeaderboardView() {
     <div className="container mx-auto max-w-6xl">
       <LeaderboardMotionPreview />
 
-      {mockQuizzes.length === 0 ? (
+      {quizzesLoading ? (
+        <BoardSkeleton />
+      ) : requiresAuth ? (
+        <div className="rounded-[18px] border-[3px] border-[#0F3D2E] bg-[#FFFDF5] p-12 text-center text-[#0F3D2E] shadow-[9px_9px_0_#0F3D2E]">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full border-2 border-[#0F3D2E] bg-[#FFE94A] shadow-[2px_2px_0_#0F3D2E]">
+            <Lock className="h-7 w-7 text-[#0F3D2E]" />
+          </div>
+          <h2 className="mb-1 font-[family-name:var(--font-display)] text-xl font-extrabold tracking-tight">
+            Sign In to View Live Leaderboards
+          </h2>
+          <p className="mx-auto mb-5 max-w-md text-sm font-medium text-[#0F3D2E]/70">
+            Leaderboard standings are protected for authenticated participants. Sign in to view rankings and challenge quizzes.
+          </p>
+          <Link href={`/login?redirect=${encodeURIComponent(selectedQuizId ? `/leaderboard?quizId=${selectedQuizId}` : "/leaderboard")}`}>
+            <Button className="rounded-[10px] border-2 border-[#0F3D2E] bg-[#FFE94A] font-extrabold text-[#0F3D2E] shadow-[3px_3px_0_#0F3D2E] hover:bg-[#FFE94A]/90">
+              Sign In to Continue
+            </Button>
+          </Link>
+        </div>
+      ) : quizzes.length === 0 ? (
         <div className="rounded-[18px] border-[3px] border-dashed border-[#0F3D2E] bg-[#FFFDF5] p-12 text-center text-[#0F3D2E] shadow-[5px_5px_0_#0F3D2E]">
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full border-2 border-[#0F3D2E] bg-[#FFE94A] shadow-[2px_2px_0_#0F3D2E]">
             <Trophy className="h-7 w-7 text-[#0F3D2E]" />
@@ -296,7 +354,7 @@ export function LeaderboardView() {
         <>
           {/* Quiz switcher */}
           <div className="mb-6 flex flex-wrap gap-2" role="group" aria-label="Choose a quiz">
-            {mockQuizzes.map((quiz) => {
+            {quizzes.map((quiz) => {
               const isSelected = quiz.id === selectedQuizId;
               return (
                 <button
@@ -345,7 +403,8 @@ export function LeaderboardView() {
               <ol className="flex items-end gap-2 sm:gap-4">
                 {towers.map((entry, i) => {
                   const id = entryKey(entry);
-                  const mine = isMe(entry.userName);
+                  const mine = isMe(entry);
+                  const maxScore = entry.totalPoints ?? entry.totalQuestions;
                   return (
                     <li
                       key={id}
@@ -394,7 +453,7 @@ export function LeaderboardView() {
                       {/* Score */}
                       <div className="relative mb-1.5 font-[family-name:var(--font-display)] text-xl font-extrabold text-[#0F3D2E] sm:text-3xl">
                         <CountUp value={entry.score} />
-                        <span className="text-xs font-bold opacity-60">/{entry.totalQuestions}</span>
+                        <span className="text-xs font-bold opacity-60">/{maxScore}</span>
                       </div>
 
                       {/* Tower */}
@@ -507,13 +566,14 @@ export function LeaderboardView() {
 
                   {!loading &&
                     filteredLeaderboard.map((entry) => {
-                      const accuracy = Math.round((entry.score / entry.totalQuestions) * 100);
+                      const maxScore = entry.totalPoints ?? entry.totalQuestions;
+                      const accuracy = maxScore > 0 ? Math.round((entry.score / maxScore) * 100) : 0;
 
                       return (
                         <TableRow
                           key={entryKey(entry)}
                           className={`border-b border-[#0F3D2E]/20 transition-colors hover:bg-[#E3F9EE]/40 ${
-                            isMe(entry.userName) ? "bg-[#FFE94A]/40" : ""
+                            isMe(entry) ? "bg-[#FFE94A]/40" : ""
                           }`}
                         >
                           <TableCell className="text-center font-bold">
@@ -545,7 +605,7 @@ export function LeaderboardView() {
                               </Avatar>
                               <div>
                                 <span className="text-sm font-bold text-[#0F3D2E]">{entry.userName}</span>
-                                {isMe(entry.userName) && (
+                                {isMe(entry) && (
                                   <span className="ml-2 rounded-full border border-[#0F3D2E] bg-[#0F3D2E] px-2 py-0.5 text-[10px] font-extrabold text-[#FFE94A]">
                                     You
                                   </span>
@@ -562,7 +622,7 @@ export function LeaderboardView() {
                           <TableCell className="text-center">
                             <span className="text-sm font-extrabold text-[#0F3D2E]">{entry.score}</span>
                             <span className="text-xs font-semibold text-[#0F3D2E]/60">
-                              /{entry.totalQuestions}
+                              /{maxScore}
                             </span>
                           </TableCell>
 

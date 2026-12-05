@@ -20,10 +20,12 @@ export function QuizTimer({
 }: QuizTimerProps) {
   const [timeLeft, setTimeLeft] = useState(initialSeconds);
   const [prevKey, setPrevKey] = useState(questionKey);
+  const [prevInitial, setPrevInitial] = useState(initialSeconds);
 
-  // Reset timer whenever questionKey changes (for per-question timer) without cascading render effect
-  if (questionKey !== prevKey) {
+  // Reset timer whenever questionKey or initialSeconds changes without cascading render effect
+  if (questionKey !== prevKey || initialSeconds !== prevInitial) {
     setPrevKey(questionKey);
+    setPrevInitial(initialSeconds);
     setTimeLeft(initialSeconds);
   }
 
@@ -39,7 +41,6 @@ export function QuizTimer({
       setTimeLeft((prev) => {
         if (prev <= 1) {
           clearInterval(intervalId);
-          onTimeUp();
           return 0;
         }
         return prev - 1;

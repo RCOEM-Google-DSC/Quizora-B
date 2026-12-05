@@ -4,6 +4,7 @@ import { apiSuccess, apiError } from '@/lib/api-response';
 import {
   assignCompetitionRanks,
   selectBestAttempts,
+  type LeaderboardScore,
 } from '@/services/leaderboard.service';
 
 export async function GET(
@@ -17,6 +18,14 @@ export async function GET(
     }
 
     const supabase = await createClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return apiError('Authentication required to view leaderboard rankings', 401);
+    }
 
     // Fetch top scores for this quiz from Supabase ordered by score desc, time taken asc
     const { data: scores, error } = await supabase
@@ -49,10 +58,24 @@ export async function GET(
       return apiError(`Failed to fetch leaderboard: ${error.message}`, 500);
     }
 
-    const bestScores = selectBestAttempts((scores || []) as any[]);
-    const rankedScores = assignCompetitionRanks(bestScores as any[]) as any[];
+    type RawScore = LeaderboardScore & {
+      quiz_id: string;
+      total_points: number;
+      profiles?: {
+        id: string;
+        username?: string;
+        full_name?: string;
+        avatar_url?: string;
+      } | null;
+      quizzes?: {
+        marks_per_question?: number;
+      } | null;
+    };
 
-    const entries = rankedScores.slice(0, 50).map((s: any) => {
+    const bestScores = selectBestAttempts((scores || []) as unknown as RawScore[]);
+    const rankedScores = assignCompetitionRanks(bestScores);
+
+    const entries = rankedScores.slice(0, 50).map((s) => {
       const profile = s.profiles as unknown as {
         id: string;
         username?: string;
@@ -71,6 +94,7 @@ export async function GET(
         userAvatar: profile?.avatar_url,
         quizId: s.quiz_id,
         score: s.score,
+        totalPoints: s.total_points,
         totalQuestions,
         timeTaken: s.time_taken_seconds,
         completedAt: s.submitted_at,

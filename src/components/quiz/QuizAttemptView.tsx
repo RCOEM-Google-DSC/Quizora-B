@@ -37,7 +37,7 @@ export function QuizAttemptView({ quizId }: QuizAttemptViewProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const isRetake = searchParams.get("retake") === "true";
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +60,10 @@ export function QuizAttemptView({ quizId }: QuizAttemptViewProps) {
   useEffect(() => {
     let active = true;
 
+    if (authLoading) return;
+
     async function initAttempt() {
+      setLoading(true);
       try {
         // 1. Fetch quiz info and questions from Supabase API
         const quizRes = await fetch(`/api/quizzes/${quizId}`);
@@ -132,7 +135,12 @@ export function QuizAttemptView({ quizId }: QuizAttemptViewProps) {
           }
 
           // Synchronize server-authoritative timer
-          setRemainingTime(Math.max(10, state.remainingSeconds));
+          setRemainingTime(Math.max(0, state.remainingSeconds));
+
+          // Clear ?retake=true from URL so refreshing recovers this attempt instead of forfeiting it
+          if (isRetake) {
+            router.replace(`/quizzes/${quizId}`, { scroll: false });
+          }
         }
       } catch (err: unknown) {
         if (active) {
@@ -150,7 +158,7 @@ export function QuizAttemptView({ quizId }: QuizAttemptViewProps) {
     return () => {
       active = false;
     };
-  }, [quizId, isAuthenticated, isRetake, router]);
+  }, [authLoading, quizId, isAuthenticated, isRetake, router]);
 
   // Handle option selection with immediate optimistic UI and explicit error surfacing
   const handleSelectOption = async (optionId: string) => {
@@ -255,6 +263,23 @@ export function QuizAttemptView({ quizId }: QuizAttemptViewProps) {
   const answeredCount = Object.keys(answers).length;
   const progressPercent = totalQuestions > 0 ? (answeredCount / totalQuestions) * 100 : 0;
 
+  // Loading State (wait for auth session hydration too so signed-in users don't see a Login Required flash)
+  if (authLoading || loading) {
+    return (
+      <div className="flex min-h-[calc(100vh-8rem)] items-center justify-center bg-[#BDF2D5]">
+        <div className="rounded-[18px] border-[3px] border-[#0F3D2E] bg-[#FFFDF5] p-8 shadow-[9px_9px_0_#0F3D2E] text-center max-w-sm">
+          <Loader2 className="h-10 w-10 animate-spin text-[#0F3D2E] mx-auto mb-4" />
+          <h3 className="text-lg font-[family-name:var(--font-display)] font-extrabold text-[#0F3D2E]">
+            Syncing Attempt Engine...
+          </h3>
+          <p className="text-xs text-[#0F3D2E]/70 mt-1 font-medium">
+            Fetching secure questions &amp; restoring your timer...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   // Unauthenticated Barrier Card
   if (!isAuthenticated) {
     return (
@@ -295,23 +320,6 @@ export function QuizAttemptView({ quizId }: QuizAttemptViewProps) {
             </Link>
           </div>
         </Card>
-      </div>
-    );
-  }
-
-  // Loading State
-  if (loading) {
-    return (
-      <div className="flex min-h-[calc(100vh-8rem)] items-center justify-center bg-[#BDF2D5]">
-        <div className="rounded-[18px] border-[3px] border-[#0F3D2E] bg-[#FFFDF5] p-8 shadow-[9px_9px_0_#0F3D2E] text-center max-w-sm">
-          <Loader2 className="h-10 w-10 animate-spin text-[#0F3D2E] mx-auto mb-4" />
-          <h3 className="text-lg font-[family-name:var(--font-display)] font-extrabold text-[#0F3D2E]">
-            Syncing Attempt Engine...
-          </h3>
-          <p className="text-xs text-[#0F3D2E]/70 mt-1 font-medium">
-            Fetching secure questions &amp; restoring your timer...
-          </p>
-        </div>
       </div>
     );
   }
@@ -411,6 +419,7 @@ export function QuizAttemptView({ quizId }: QuizAttemptViewProps) {
             {/* Server-Authoritative Quiz Countdown Timer */}
             <QuizTimer
               mode="quiz"
+              questionKey={attempt?.id}
               initialSeconds={remainingTime}
               onTimeUp={handleQuizTimeUp}
             />

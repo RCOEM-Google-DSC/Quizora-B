@@ -8,13 +8,17 @@ export async function GET(request: NextRequest) {
   const token_hash = searchParams.get('token_hash')
   const type = searchParams.get('type') as EmailOtpType | null
   const next = searchParams.get('next') ?? '/quizzes'
+  const oauthError = searchParams.get('error_description') || searchParams.get('error')
 
   const forwardedHost = request.headers.get('x-forwarded-host')
   const isLocalEnv = process.env.NODE_ENV === 'development'
-  const redirectUrl =
-    isLocalEnv || !forwardedHost
-      ? `${origin}${next}`
-      : `https://${forwardedHost}${next}`
+  const baseUrl = isLocalEnv || !forwardedHost ? origin : `https://${forwardedHost}`
+  const redirectUrl = `${baseUrl}${next.startsWith('/') ? next : `/${next}`}`
+
+  if (oauthError) {
+    console.error('OAuth callback error from provider:', oauthError)
+    return NextResponse.redirect(`${baseUrl}/login?error=${encodeURIComponent(oauthError)}`)
+  }
 
   const supabase = await createClient()
 
@@ -24,6 +28,8 @@ export async function GET(request: NextRequest) {
     if (!error) {
       return NextResponse.redirect(redirectUrl)
     }
+    console.error('OAuth code exchange failed:', error.message)
+    return NextResponse.redirect(`${baseUrl}/login?error=${encodeURIComponent(error.message)}`)
   }
 
   // 2. Handle token_hash verification (OTP / Email confirmation)
@@ -35,7 +41,9 @@ export async function GET(request: NextRequest) {
     if (!error) {
       return NextResponse.redirect(redirectUrl)
     }
+    console.error('OTP verification failed:', error.message)
+    return NextResponse.redirect(`${baseUrl}/login?error=${encodeURIComponent(error.message)}`)
   }
 
-  return NextResponse.redirect(`${origin}/login`)
+  return NextResponse.redirect(`${baseUrl}/login`)
 }

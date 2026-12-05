@@ -51,10 +51,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Get current session
     supabase.auth
       .getSession()
-      .then((result: { data: { session: any | null }; error: any }) => {
+      .then(({ data: { session }, error }) => {
         if (!mounted) return;
-        const { session } = result.data;
-        const { error } = result;
         if (session?.user && !error) {
           setUser(mapSupabaseUser(session.user));
         } else {
@@ -69,7 +67,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Listen to real-time auth state changes
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event: string, session: any) => {
+    } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!mounted) return;
       if (session?.user) {
         setUser(mapSupabaseUser(session.user));

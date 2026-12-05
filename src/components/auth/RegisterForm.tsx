@@ -32,12 +32,13 @@ export function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectParam = searchParams.get("redirect");
+  const errorParam = searchParams.get("error");
 
   const { register } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [serverError, setServerError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<string | null>(errorParam);
   const [userAlreadyExists, setUserAlreadyExists] = useState(false);
   const [verificationNotice, setVerificationNotice] = useState<string | null>(null);
   const [errors, setErrors] = useState<FormErrors>({});

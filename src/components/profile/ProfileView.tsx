@@ -40,7 +40,7 @@ interface AttemptRecord {
 const emptySubscribe = () => () => {};
 
 export function ProfileView() {
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const [history, setHistory] = useState<AttemptRecord[]>([]);
   const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
@@ -111,7 +111,7 @@ export function ProfileView() {
   const displayEmail = user?.email || "guest@quizora.local";
   const initial = displayName.charAt(0).toUpperCase();
 
-  if (mounted && !isAuthenticated) {
+  if (mounted && !authLoading && !isAuthenticated) {
     return (
       <div className="container mx-auto px-4 py-20 text-center max-w-md">
         <div className="rounded-[18px] border-[3px] border-[#0F3D2E] bg-[#FFFDF5] p-8 shadow-[9px_9px_0_#0F3D2E]">
@@ -285,7 +285,7 @@ export function ProfileView() {
                     </TableCell>
 
                     <TableCell className="text-center font-extrabold text-sm text-[#0F3D2E]">
-                      {record.score} / {record.totalQuestions}
+                      {record.score} / {record.totalPoints ?? record.totalQuestions}
                     </TableCell>
 
                     <TableCell className="text-center">

@@ -30,30 +30,6 @@ export function getSupabaseConfig() {
 }
 
 export function createNoopSupabaseClient() {
-  const emptyResult = { data: null, error: null }
-
-  const chain = () => ({
-    ...emptyResult,
-    select() {
-      return this
-    },
-    eq() {
-      return this
-    },
-    order() {
-      return this
-    },
-    limit() {
-      return this
-    },
-    single() {
-      return { data: null, error: null }
-    },
-    maybeSingle() {
-      return { data: null, error: null }
-    },
-  })
-
   return {
     auth: {
       async getSession() {
@@ -90,6 +66,12 @@ export function createNoopSupabaseClient() {
         return { error: { message: 'Supabase is not configured yet.' } }
       },
       async signInWithOAuth() {
+        return { error: { message: 'Supabase is not configured yet.' } }
+      },
+      async exchangeCodeForSession() {
+        return { error: { message: 'Supabase is not configured yet.' } }
+      },
+      async verifyOtp() {
         return { error: { message: 'Supabase is not configured yet.' } }
       },
       async signOut() {
@@ -136,5 +118,5 @@ export function createNoopSupabaseClient() {
     removeChannel() {
       return undefined
     },
-  } as any
+  } as unknown as import('@supabase/supabase-js').SupabaseClient
 }

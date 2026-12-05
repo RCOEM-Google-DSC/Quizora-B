@@ -62,6 +62,7 @@ export interface LeaderboardEntry {
   quizId: string;
   quizTitle?: string;
   score: number;
+  totalPoints?: number;
   totalQuestions: number;
   timeTaken: number; // in seconds
   completedAt: string;

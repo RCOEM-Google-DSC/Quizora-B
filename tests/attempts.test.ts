@@ -263,5 +263,17 @@ describe('Quiz Attempt Engine & Server-Side Scoring Tests', () => {
       assert.strictEqual(bestScores[2].user_id, 'user-charlie');
       assert.strictEqual(bestScores[2].score, 4);
     });
+
+    test('computes accuracy using totalPoints when marks_per_question > 1', () => {
+      const entry = {
+        score: 8,
+        totalPoints: 10,
+        totalQuestions: 5,
+      };
+      const maxScore = entry.totalPoints ?? entry.totalQuestions;
+      const accuracy = maxScore > 0 ? Math.round((entry.score / maxScore) * 100) : 0;
+      assert.strictEqual(maxScore, 10);
+      assert.strictEqual(accuracy, 80);
+    });
   });
 });

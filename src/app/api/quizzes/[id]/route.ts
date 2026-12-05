@@ -48,9 +48,23 @@ export async function GET(
       return apiError(questionsError.message, 500);
     }
 
-    const questions = (rawQuestions || []).map((q: any) => {
+    interface RawOption {
+      id: string;
+      question_id: string;
+      text: string;
+      position: number;
+    }
+    interface RawQuestion {
+      id: string;
+      quiz_id: string;
+      text: string;
+      position: number;
+      question_options?: RawOption[];
+    }
+
+    const questions = ((rawQuestions || []) as unknown as RawQuestion[]).map((q) => {
       const options = Array.isArray(q.question_options)
-        ? [...q.question_options].sort((a: any, b: any) => a.position - b.position)
+        ? [...q.question_options].sort((a, b) => a.position - b.position)
         : [];
 
       return {
