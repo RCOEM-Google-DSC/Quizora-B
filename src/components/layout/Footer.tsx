@@ -1,12 +1,20 @@
+"use client";
+
 import Link from "next/link";
 import { QuizoraLogo } from "@/components/layout/QuizoraLogo";
+import { useAuth } from "@/context/AuthContext";
 
-const links = [
+const baseLinks = [
   { href: "/quizzes", label: "Browse Quizzes" },
   { href: "/leaderboard", label: "Quiz Leaderboards" },
+];
+
+const guestLinks = [
   { href: "/login", label: "Login" },
   { href: "/register", label: "Sign Up" },
 ];
+
+const authLinks = [{ href: "/profile", label: "My Profile" }];
 
 const ticker = [
   "Answer fast",
@@ -20,6 +28,13 @@ const half = [...ticker, ...ticker, ...ticker];
 
 export function Footer() {
   const year = new Date().getFullYear();
+  const { isAuthenticated, isLoading } = useAuth();
+
+  const links = isLoading
+    ? baseLinks
+    : isAuthenticated
+    ? [...baseLinks, ...authLinks]
+    : [...baseLinks, ...guestLinks];
 
   return (
     <footer className="mt-16 overflow-hidden bg-[#0F3D2E] pt-6 text-[#FFFDF5]">
@@ -134,10 +149,10 @@ export function Footer() {
       <div
         aria-hidden="true"
         data-confetti
-        className="cursor-pointer select-none overflow-hidden text-center"
-        style={{ fontSize: "clamp(4.5rem, 19vw, 16rem)", height: "0.62em" }}
+        className="cursor-pointer select-none px-2 pt-2 pb-4 text-center sm:pb-6"
+        style={{ fontSize: "clamp(3rem, 15vw, 12.5rem)" }}
       >
-        <p className="font-[family-name:var(--font-display)] font-extrabold leading-[0.8] tracking-tighter text-transparent transition-colors duration-300 [-webkit-text-stroke:2px_#BDF2D5] hover:text-[#FFE94A]/90">
+        <p className="font-[family-name:var(--font-display)] font-extrabold leading-[1.05] tracking-tighter text-transparent transition-colors duration-300 [-webkit-text-stroke:2px_#BDF2D5] hover:text-[#FFE94A]/90">
           quizora-B
         </p>
       </div>
