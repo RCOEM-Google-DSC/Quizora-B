@@ -39,7 +39,7 @@ const baseNavLinks = [
 export function Navbar() {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { user, isAuthenticated, logout } = useAuth();
+  const { user, isAuthenticated, isLoading, logout } = useAuth();
 
   // On "/" it starts hidden at the top so it doesn't collide with the hero's header.
   // On all other pages ("/quizzes", "/leaderboard", etc.), it starts visible.
@@ -145,7 +145,12 @@ export function Navbar() {
 
         {/* Desktop Auth */}
         <div className="hidden items-center gap-3 md:flex">
-          {isAuthenticated && user ? (
+          {isLoading ? (
+            <div
+              aria-hidden="true"
+              className="h-9 w-24 animate-pulse rounded-[10px] border-2 border-[#0F3D2E]/20 bg-[#0F3D2E]/10"
+            />
+          ) : isAuthenticated && user ? (
             <DropdownMenu>
               <DropdownMenuTrigger
                 className="relative flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#0F3D2E] bg-[#FFE94A] text-[#0F3D2E] shadow-[2px_2px_0_#0F3D2E] focus:outline-none"
@@ -226,7 +231,12 @@ export function Navbar() {
               ))}
             </nav>
             <div className="mt-6 flex flex-col gap-2 border-t-2 border-dashed border-[#0F3D2E]/20 pt-6">
-              {isAuthenticated && user ? (
+              {isLoading ? (
+                <div
+                  aria-hidden="true"
+                  className="h-10 w-full animate-pulse rounded-[10px] border-2 border-[#0F3D2E]/20 bg-[#0F3D2E]/10"
+                />
+              ) : isAuthenticated && user ? (
                 <>
                   <div className="flex items-center gap-3 px-3 py-2 bg-[#E3F9EE] border-2 border-[#0F3D2E] rounded-[10px]">
                     <Avatar className="h-9 w-9 border border-[#0F3D2E]">

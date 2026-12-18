@@ -3,6 +3,15 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { getSupabaseConfig } from '@/lib/supabase'
 
 export async function updateSession(request: NextRequest) {
+  const { pathname, searchParams } = request.nextUrl
+
+  // Forward OAuth/OTP callback parameters that land on root "/" (e.g. site URL fallback) to "/auth/callback"
+  if (pathname === '/' && (searchParams.has('code') || searchParams.has('token_hash'))) {
+    const callbackUrl = request.nextUrl.clone()
+    callbackUrl.pathname = '/auth/callback'
+    return NextResponse.redirect(callbackUrl)
+  }
+
   let supabaseResponse = NextResponse.next({
     request,
   })
@@ -33,8 +42,6 @@ export async function updateSession(request: NextRequest) {
   const {
     data: { user },
   } = await supabase.auth.getUser()
-
-  const pathname = request.nextUrl.pathname
 
   // Protected routes that strictly require authentication
   const isProtectedRoute = pathname.startsWith('/profile')
