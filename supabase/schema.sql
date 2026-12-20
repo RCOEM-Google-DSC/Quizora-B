@@ -13,6 +13,10 @@ CREATE TABLE IF NOT EXISTS public.quizzes (
   title text NOT NULL,
   description text,
   category text NOT NULL DEFAULT 'general',
+  difficulty text NOT NULL DEFAULT 'medium'
+    CONSTRAINT quizzes_difficulty_valid CHECK (
+      difficulty IN ('easy', 'medium', 'hard')
+    ),
   instructions text,
   marks_per_question integer NOT NULL DEFAULT 1 CHECK (marks_per_question > 0),
   seconds_per_question integer NOT NULL DEFAULT 30 CHECK (seconds_per_question > 0),

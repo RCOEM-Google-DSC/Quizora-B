@@ -10,6 +10,14 @@ import {
 const schema = readFileSync(resolve('supabase/schema.sql'), 'utf8');
 const policies = readFileSync(resolve('supabase/policies.sql'), 'utf8');
 const attemptsService = readFileSync(resolve('src/services/attempts.service.ts'), 'utf8');
+const difficultyMigration = readFileSync(
+  resolve('supabase/migrations/20261220000000_add_quiz_difficulty.sql'),
+  'utf8'
+);
+const quizCatalogRoute = readFileSync(resolve('src/app/api/quizzes/route.ts'), 'utf8');
+const quizDetailsRoute = readFileSync(resolve('src/app/api/quizzes/[id]/route.ts'), 'utf8');
+const quizSeed = readFileSync(resolve('supabase/seed.sql'), 'utf8');
+const tenQuizSeed = readFileSync(resolve('supabase/seed_10_quizzes.sql'), 'utf8');
 
 describe('Backend database integration and security contracts', () => {
   describe('Database integrity', () => {
@@ -32,6 +40,22 @@ describe('Backend database integration and security contracts', () => {
       assert.match(schema, /CONSTRAINT quizzes_valid_window CHECK/);
       assert.match(schema, /assert_published_question_has_one_correct_option/);
       assert.match(schema, /CREATE CONSTRAINT TRIGGER question_options_answer_key_guard/);
+    });
+
+    test('persists and constrains quiz difficulty with a legacy-data backfill', () => {
+      assert.match(schema, /difficulty text NOT NULL DEFAULT 'medium'/);
+      assert.match(schema, /CONSTRAINT quizzes_difficulty_valid CHECK/);
+      assert.match(difficultyMigration, /ADD COLUMN IF NOT EXISTS difficulty text/);
+      assert.match(difficultyMigration, /WHERE difficulty IS NULL/);
+      assert.match(difficultyMigration, /ALTER COLUMN difficulty SET NOT NULL/);
+      assert.match(difficultyMigration, /quizzes_difficulty_valid/);
+    });
+
+    test('sets difficulty in both repeatable seed scripts', () => {
+      assert.match(quizSeed, /category,\s+difficulty,\s+instructions/);
+      assert.match(quizSeed, /difficulty = EXCLUDED\.difficulty/);
+      assert.match(tenQuizSeed, /category, difficulty, instructions/);
+      assert.match(tenQuizSeed, /difficulty = EXCLUDED\.difficulty/);
     });
   });
 
@@ -69,6 +93,25 @@ describe('Backend database integration and security contracts', () => {
       assert.match(policies, /CREATE POLICY answers_insert_during_own_attempt/);
       assert.match(policies, /answer_option\.question_id = answers\.question_id/);
       assert.match(policies, /CREATE POLICY answers_update_during_own_attempt/);
+    });
+
+    test('hides upcoming question content while preserving safe question counts', () => {
+      assert.match(
+        policies,
+        /questions_read_available_quizzes[\s\S]*?quiz\.is_published AND statement_timestamp\(\) >= quiz\.starts_at/
+      );
+      assert.match(
+        policies,
+        /question_options_read_available_quizzes[\s\S]*?quiz\.is_published AND statement_timestamp\(\) >= quiz\.starts_at/
+      );
+      assert.match(
+        policies,
+        /FUNCTION public\.get_published_quiz_question_counts\(\)[\s\S]*?SECURITY DEFINER[\s\S]*?WHERE quiz\.is_published/
+      );
+      assert.match(
+        policies,
+        /GRANT EXECUTE ON FUNCTION public\.get_published_quiz_question_counts\(\)\s+TO anon, authenticated/
+      );
     });
   });
 
@@ -115,6 +158,21 @@ describe('Backend database integration and security contracts', () => {
       assert.match(policies, /STABLE/);
       assert.match(policies, /SECURITY DEFINER/);
       assert.match(policies, /REVOKE ALL ON FUNCTION public\.get_submitted_quiz_review/);
+    });
+
+    test('catalog and details APIs use persisted difficulty and safe counts', () => {
+      assert.match(quizCatalogRoute, /difficulty, marks_per_question/);
+      assert.match(quizCatalogRoute, /rpc\('get_published_quiz_question_counts'\)/);
+      assert.doesNotMatch(quizCatalogRoute, /duration_seconds <= 300/);
+      assert.match(quizCatalogRoute, /Number\.isSafeInteger\(questionCount\)/);
+      assert.doesNotMatch(quizCatalogRoute, /questionCounts\.get\(quiz\.id\) \?\? 0/);
+      assert.match(quizDetailsRoute, /difficulty: quiz\.difficulty/);
+      assert.match(quizDetailsRoute, /availability !== 'upcoming'/);
+      assert.match(quizDetailsRoute, /UUID_PATTERN\.test\(quizId\)/);
+      assert.match(quizDetailsRoute, /rpc\(\s*'get_published_quiz_question_counts'/);
+      assert.match(quizDetailsRoute, /Number\.isSafeInteger\(questionCount\)/);
+      assert.doesNotMatch(quizCatalogRoute, /apiError\(error\.message/);
+      assert.doesNotMatch(quizDetailsRoute, /apiError\(questionsError\.message/);
     });
   });
 });

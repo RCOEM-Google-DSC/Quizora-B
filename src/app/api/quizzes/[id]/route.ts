@@ -2,6 +2,29 @@ import { NextRequest } from 'next/server';
 import { createClient } from '@/lib/server';
 import { apiSuccess, apiError } from '@/lib/api-response';
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface RawOption {
+  id: string;
+  question_id: string;
+  text: string;
+  position: number;
+}
+
+interface RawQuestion {
+  id: string;
+  quiz_id: string;
+  text: string;
+  position: number;
+  question_options?: RawOption[];
+}
+
+interface QuizQuestionCount {
+  quiz_id: string;
+  question_count: number | string;
+}
+
 export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -9,21 +32,26 @@ export async function GET(
   try {
     const { id: quizId } = await params;
 
-    if (!quizId) {
-      return apiError('Quiz ID is required', 400);
+    if (!UUID_PATTERN.test(quizId)) {
+      return apiError('Invalid quiz ID', 400, 'INVALID_QUIZ_ID');
     }
 
     const supabase = await createClient();
-
-    // 1. Fetch Quiz
     const { data: quiz, error: quizError } = await supabase
       .from('quizzes')
-      .select('*')
+      .select(
+        'id, title, description, category, difficulty, instructions, marks_per_question, seconds_per_question, duration_seconds, starts_at, ends_at, is_published'
+      )
       .eq('id', quizId)
-      .single();
+      .maybeSingle();
 
-    if (quizError || !quiz) {
-      return apiError('Quiz not found', 404);
+    if (quizError) {
+      console.error('Failed to load quiz details', quizError);
+      return apiError('Unable to load quiz', 500, 'QUIZ_UNAVAILABLE');
+    }
+
+    if (!quiz || !quiz.is_published) {
+      return apiError('Quiz not found', 404, 'QUIZ_NOT_FOUND');
     }
 
     const now = new Date();
@@ -37,48 +65,66 @@ export async function GET(
       availability = 'finished';
     }
 
-    // 2. Fetch safe questions & options (without answers/explanations)
-    const { data: rawQuestions, error: questionsError } = await supabase
-      .from('questions')
-      .select('id, quiz_id, text, position, question_options(id, question_id, text, position)')
-      .eq('quiz_id', quizId)
-      .order('position', { ascending: true });
+    const { data: questionCounts, error: countError } = await supabase.rpc(
+      'get_published_quiz_question_counts'
+    );
 
-    if (questionsError) {
-      return apiError(questionsError.message, 500);
+    if (countError) {
+      console.error('Failed to load published quiz question counts', countError);
+      return apiError('Unable to load quiz', 500, 'QUIZ_UNAVAILABLE');
     }
 
-    interface RawOption {
+    const countRow = ((questionCounts || []) as QuizQuestionCount[]).find(
+      (row) => row.quiz_id === quizId
+    );
+    if (!countRow) {
+      console.error('Published quiz is missing its question count', { quizId });
+      return apiError('Unable to load quiz', 500, 'QUIZ_UNAVAILABLE');
+    }
+    const questionCount = Number(countRow.question_count);
+    if (!Number.isSafeInteger(questionCount) || questionCount < 0) {
+      console.error('Published quiz question count is invalid', { quizId });
+      return apiError('Unable to load quiz', 500, 'QUIZ_UNAVAILABLE');
+    }
+
+    let questions: {
       id: string;
-      question_id: string;
+      quizId: string;
       text: string;
       position: number;
-    }
-    interface RawQuestion {
-      id: string;
-      quiz_id: string;
-      text: string;
-      position: number;
-      question_options?: RawOption[];
-    }
+      options: { id: string; text: string; position: number }[];
+    }[] = [];
 
-    const questions = ((rawQuestions || []) as unknown as RawQuestion[]).map((q) => {
-      const options = Array.isArray(q.question_options)
-        ? [...q.question_options].sort((a, b) => a.position - b.position)
-        : [];
+    if (availability !== 'upcoming') {
+      const { data: rawQuestions, error: questionsError } = await supabase
+        .from('questions')
+        .select('id, quiz_id, text, position, question_options(id, question_id, text, position)')
+        .eq('quiz_id', quizId)
+        .order('position', { ascending: true });
 
-      return {
-        id: q.id,
-        quizId: q.quiz_id,
-        text: q.text,
-        position: q.position,
-        options: options.map((opt) => ({
-          id: opt.id,
-          text: opt.text,
-          position: opt.position,
-        })),
-      };
-    });
+      if (questionsError) {
+        console.error('Failed to load live quiz questions', questionsError);
+        return apiError('Unable to load quiz questions', 500, 'QUIZ_QUESTIONS_UNAVAILABLE');
+      }
+
+      questions = ((rawQuestions || []) as unknown as RawQuestion[]).map((question) => {
+        const options = Array.isArray(question.question_options)
+          ? [...question.question_options].sort((a, b) => a.position - b.position)
+          : [];
+
+        return {
+          id: question.id,
+          quizId: question.quiz_id,
+          text: question.text,
+          position: question.position,
+          options: options.map((option) => ({
+            id: option.id,
+            text: option.text,
+            position: option.position,
+          })),
+        };
+      });
+    }
 
     return apiSuccess({
       quiz: {
@@ -86,6 +132,7 @@ export async function GET(
         title: quiz.title,
         description: quiz.description,
         category: quiz.category,
+        difficulty: quiz.difficulty,
         instructions: quiz.instructions,
         marksPerQuestion: quiz.marks_per_question,
         secondsPerQuestion: quiz.seconds_per_question,
@@ -94,12 +141,12 @@ export async function GET(
         endsAt: quiz.ends_at,
         isPublished: quiz.is_published,
         availability,
-        questionCount: questions.length,
+        questionCount,
       },
       questions,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Internal Server Error';
-    return apiError(message, 500);
+    console.error('Unexpected error while loading quiz details', err);
+    return apiError('Unable to load quiz', 500, 'QUIZ_UNAVAILABLE');
   }
 }

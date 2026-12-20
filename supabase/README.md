@@ -5,13 +5,28 @@ data for Quizora-B.
 
 ## Apply scripts
 
-Run the scripts in this order in the Supabase SQL Editor:
+For a fresh development or test project, run the scripts in this order in the
+Supabase SQL Editor:
 
 1. `schema.sql` — core schema, tables, constraints, unique active attempt index, triggers, and Realtime publication.
-2. `policies.sql` — row-level security, grants, answer-key protection, atomic submission procedure (`submit_quiz_attempt()`), and secure solution review (`get_submitted_quiz_review()`).
+2. `policies.sql` — row-level security, grants, answer-key protection, atomic submission procedure (`submit_quiz_attempt()`), secure solution review (`get_submitted_quiz_review()`), and safe published-quiz question counts.
 3. `seed.sql` or `seed_10_quizzes.sql` — repeatable development fixtures.
 
-The schema and policies must be applied before the seed script. `policies.sql` automatically creates and grants execution on `submit_quiz_attempt()` and `get_submitted_quiz_review()` to authenticated users. Run these scripts only in a development or test Supabase project, not in production.
+For an existing development or test project, apply
+`migrations/20261220000000_add_quiz_difficulty.sql`, then rerun
+`policies.sql` to update question visibility and install the count-only RPC.
+Do not rerun `schema.sql` against an existing project. Run seed scripts only in
+a development or test Supabase project, not in production.
+
+The migration backfills existing difficulty values using the former display
+rule (up to 300 seconds is easy, 600 seconds or more is hard, otherwise
+medium), then makes the field required and constrained to `easy`, `medium`, or
+`hard`. Future quiz edits should set difficulty explicitly.
+
+`policies.sql` hides question and option rows from players until a published
+quiz's `starts_at`. The `get_published_quiz_question_counts()` function exposes
+only aggregate counts for published quizzes, so upcoming quizzes can still
+show their question totals without exposing their content.
 
 ## Seed data
 
@@ -69,7 +84,22 @@ leaderboard best-attempt ranking. They are contract checks against the SQL
 files; run the scripts in a development or test Supabase project to validate
 the live database behavior.
 
-After applying the scripts, run these checks in the SQL Editor.
+After applying the scripts, run these checks in the SQL Editor. Difficulty
+values should be persisted rather than inferred from duration:
+
+```sql
+SELECT id, title, difficulty, duration_seconds
+FROM public.quizzes
+ORDER BY title;
+```
+
+Confirm the count-only function returns a row for each published quiz:
+
+```sql
+SELECT quiz_id, question_count
+FROM public.get_published_quiz_question_counts()
+ORDER BY quiz_id;
+```
 
 Confirm all three quiz states and question counts:
 

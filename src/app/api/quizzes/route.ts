@@ -1,25 +1,62 @@
 import { createClient } from '@/lib/server';
 import { apiSuccess, apiError } from '@/lib/api-response';
 
+interface QuizQuestionCount {
+  quiz_id: string;
+  question_count: number | string;
+}
+
 export async function GET() {
   try {
     const supabase = await createClient();
 
-    const { data: quizzes, error } = await supabase
-      .from('quizzes')
-      .select('*, questions(id)')
-      .eq('is_published', true)
-      .order('created_at', { ascending: false });
+    const [quizResult, countResult] = await Promise.all([
+      supabase
+        .from('quizzes')
+        .select(
+          'id, title, description, category, difficulty, marks_per_question, duration_seconds, seconds_per_question, starts_at, ends_at, is_featured, created_at'
+        )
+        .eq('is_published', true)
+        .order('created_at', { ascending: false }),
+      supabase.rpc('get_published_quiz_question_counts'),
+    ]);
 
-    if (error) {
-      return apiError(error.message, 500);
+    if (quizResult.error) {
+      console.error('Failed to load quiz catalog', quizResult.error);
+      return apiError('Unable to load quizzes', 500, 'QUIZ_CATALOG_UNAVAILABLE');
+    }
+
+    if (countResult.error) {
+      console.error('Failed to load published quiz question counts', countResult.error);
+      return apiError('Unable to load quizzes', 500, 'QUIZ_CATALOG_UNAVAILABLE');
+    }
+
+    const countRows = (countResult.data || []) as QuizQuestionCount[];
+    const questionCounts = new Map<string, number>();
+    for (const row of countRows) {
+      const questionCount = Number(row.question_count);
+      if (!Number.isSafeInteger(questionCount) || questionCount < 0) {
+        console.error('Published quiz question count is invalid', { quizId: row.quiz_id });
+        return apiError('Unable to load quizzes', 500, 'QUIZ_CATALOG_UNAVAILABLE');
+      }
+      questionCounts.set(row.quiz_id, questionCount);
+    }
+
+    const missingCountQuiz = (quizResult.data || []).find(
+      (quiz) => !questionCounts.has(quiz.id)
+    );
+    if (missingCountQuiz) {
+      console.error('Published quiz is missing its question count', {
+        quizId: missingCountQuiz.id,
+      });
+      return apiError('Unable to load quizzes', 500, 'QUIZ_CATALOG_UNAVAILABLE');
     }
 
     const now = new Date();
 
-    const formatted = (quizzes || []).map((q) => {
-      const startsAt = new Date(q.starts_at);
-      const endsAt = new Date(q.ends_at);
+    const formatted = (quizResult.data || []).map((quiz) => {
+      const startsAt = new Date(quiz.starts_at);
+      const endsAt = new Date(quiz.ends_at);
 
       let availability: 'live' | 'upcoming' | 'finished' = 'live';
       if (now < startsAt) {
@@ -28,37 +65,28 @@ export async function GET() {
         availability = 'finished';
       }
 
-      const questionsCount = Array.isArray(q.questions) ? q.questions.length : 0;
-
-      let difficulty: 'easy' | 'medium' | 'hard' = 'medium';
-      if (q.duration_seconds <= 300) {
-        difficulty = 'easy';
-      } else if (q.duration_seconds >= 600) {
-        difficulty = 'hard';
-      }
-
       return {
-        id: q.id,
-        title: q.title,
-        description: q.description || '',
-        category: q.category || 'General',
-        difficulty,
-        marksPerQuestion: q.marks_per_question,
-        durationSeconds: q.duration_seconds,
-        timeLimit: q.duration_seconds,
-        secondsPerQuestion: q.seconds_per_question,
-        startsAt: q.starts_at,
-        endsAt: q.ends_at,
-        isFeatured: q.is_featured,
+        id: quiz.id,
+        title: quiz.title,
+        description: quiz.description || '',
+        category: quiz.category || 'General',
+        difficulty: quiz.difficulty,
+        marksPerQuestion: quiz.marks_per_question,
+        durationSeconds: quiz.duration_seconds,
+        timeLimit: quiz.duration_seconds,
+        secondsPerQuestion: quiz.seconds_per_question,
+        startsAt: quiz.starts_at,
+        endsAt: quiz.ends_at,
+        isFeatured: quiz.is_featured,
         availability,
-        questionCount: questionsCount,
-        createdAt: q.created_at,
+        questionCount: questionCounts.get(quiz.id)!,
+        createdAt: quiz.created_at,
       };
     });
 
     return apiSuccess(formatted);
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Internal Server Error';
-    return apiError(message, 500);
+    console.error('Unexpected error while loading quiz catalog', err);
+    return apiError('Unable to load quizzes', 500, 'QUIZ_CATALOG_UNAVAILABLE');
   }
 }
