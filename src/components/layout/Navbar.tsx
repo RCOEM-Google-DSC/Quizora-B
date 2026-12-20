@@ -26,8 +26,10 @@ import {
   BookOpen,
   Home,
   UserCheck,
+  ShieldCheck,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import { useAdminAccess } from "@/hooks/useAdminAccess";
 import { QuizoraLogo } from "@/components/layout/QuizoraLogo";
 
 const baseNavLinks = [
@@ -40,6 +42,7 @@ export function Navbar() {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const { user, isAuthenticated, isLoading, logout } = useAuth();
+  const { isAdmin } = useAdminAccess();
 
   // On "/" it starts hidden at the top so it doesn't collide with the hero's header.
   // On all other pages ("/quizzes", "/leaderboard", etc.), it starts visible.
@@ -108,9 +111,13 @@ export function Navbar() {
     return () => window.removeEventListener("scroll", handleScroll);
   }, [pathname, mobileOpen]);
 
-  // Show profile navigation link ONLY when user is logged in
+  // Show profile navigation link when logged in, and Admin link for authorized roles
   const visibleNavLinks = isAuthenticated
-    ? [...baseNavLinks, { href: "/profile", label: "Profile", icon: UserCheck }]
+    ? [
+        ...baseNavLinks,
+        { href: "/profile", label: "Profile", icon: UserCheck },
+        ...(isAdmin ? [{ href: "/admin", label: "Admin", icon: ShieldCheck }] : []),
+      ]
     : baseNavLinks;
 
   const isHome = pathname === "/";
@@ -177,6 +184,14 @@ export function Navbar() {
                     My Profile &amp; History
                   </DropdownMenuItem>
                 </Link>
+                {isAdmin && (
+                  <Link href="/admin">
+                    <DropdownMenuItem className="cursor-pointer flex items-center font-bold hover:bg-[#FFE94A] focus:bg-[#FFE94A] rounded-lg">
+                      <ShieldCheck className="mr-2 h-4 w-4" />
+                      Admin Console
+                    </DropdownMenuItem>
+                  </Link>
+                )}
                 <DropdownMenuSeparator className="bg-[#0F3D2E]/20" />
                 <DropdownMenuItem
                   onClick={logout}

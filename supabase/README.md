@@ -8,10 +8,12 @@ data for Quizora-B.
 Run the scripts in this order in the Supabase SQL Editor:
 
 1. `schema.sql` — core schema, tables, constraints, unique active attempt index, triggers, and Realtime publication.
-2. `policies.sql` — row-level security, grants, answer-key protection, atomic submission procedure (`submit_quiz_attempt()`), and secure solution review (`get_submitted_quiz_review()`).
+2. `policies.sql` — row-level security, grants, answer-key protection, atomic submission (`submit_quiz_attempt()`), secure solution review (`get_submitted_quiz_review()`), and Admin Console RPCs (`get_admin_quiz_details()`, `admin_update_user_role()`).
 3. `seed.sql` or `seed_10_quizzes.sql` — repeatable development fixtures.
 
-The schema and policies must be applied before the seed script. `policies.sql` automatically creates and grants execution on `submit_quiz_attempt()` and `get_submitted_quiz_review()` to authenticated users. Run these scripts only in a development or test Supabase project, not in production.
+If upgrading an existing database where `policies.sql` was previously applied, run `supabase/migrations/20261220010000_admin_console_rpcs.sql` in the SQL Editor.
+
+The schema and policies must be applied before the seed script. `policies.sql` automatically creates and grants execution on `submit_quiz_attempt()`, `get_submitted_quiz_review()`, `get_admin_quiz_details()`, and `admin_update_user_role()` to authenticated users. Run these scripts only in a development or test Supabase project, not in production.
 
 ## Seed data
 
