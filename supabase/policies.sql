@@ -398,13 +398,13 @@ GRANT UPDATE (username, full_name, avatar_url)
 GRANT SELECT ON TABLE public.quizzes TO anon, authenticated;
 GRANT INSERT (
   title, description, category, instructions,
-  marks_per_question, seconds_per_question, duration_seconds,
+  marks_per_question, seconds_per_question, duration_seconds, difficulty,
   starts_at, ends_at, is_published, is_featured, created_by
 )
   ON TABLE public.quizzes TO authenticated;
 GRANT UPDATE (
   title, description, category, instructions,
-  marks_per_question, seconds_per_question, duration_seconds,
+  marks_per_question, seconds_per_question, duration_seconds, difficulty,
   starts_at, ends_at, is_published, is_featured
 )
   ON TABLE public.quizzes TO authenticated;

@@ -86,6 +86,7 @@ export async function GET(
         title: quiz.title,
         description: quiz.description,
         category: quiz.category,
+        difficulty: quiz.difficulty,
         instructions: quiz.instructions,
         marksPerQuestion: quiz.marks_per_question,
         secondsPerQuestion: quiz.seconds_per_question,

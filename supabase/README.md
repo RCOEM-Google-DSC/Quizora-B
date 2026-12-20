@@ -13,6 +13,11 @@ Run the scripts in this order in the Supabase SQL Editor:
 
 The schema and policies must be applied before the seed script. `policies.sql` automatically creates and grants execution on `submit_quiz_attempt()` and `get_submitted_quiz_review()` to authenticated users. Run these scripts only in a development or test Supabase project, not in production.
 
+For an existing database, apply `migrations/20261220000000_add_quiz_difficulty.sql`
+before the updated policies and seed scripts. It backfills difficulty for existing
+quizzes and enforces the supported values. Fresh databases receive the column
+through `schema.sql` and do not need this migration.
+
 ## Seed data
 
 `seed.sql` is safe to rerun: its fixture rows use stable IDs and are upserted.

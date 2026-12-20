@@ -9,7 +9,7 @@ BEGIN;
 -- 1. Insert Quizzes (draft mode first to safely populate questions before publish trigger)
 INSERT INTO public.quizzes (
   id, title, description, category, instructions,
-  marks_per_question, seconds_per_question, duration_seconds,
+  marks_per_question, seconds_per_question, duration_seconds, difficulty,
   starts_at, ends_at, is_published, is_featured
 )
 VALUES
@@ -20,7 +20,7 @@ VALUES
     'Test your knowledge on the core pillars of the web: HTML, CSS, HTTP protocols, and browser DOM.',
     'Web Development',
     'Select the single correct option for each question. Speed counts for tie-breaking!',
-    2, 30, 300,
+    2, 30, 300, 'easy',
     now() - interval '2 days', now() + interval '30 days',
     false, true
   ),
@@ -31,7 +31,7 @@ VALUES
     'Challenge yourself on relational database principles, SQL joins, ACID properties, and indexing.',
     'Databases',
     'Read each question carefully. Each correct answer awards 2 points.',
-    2, 30, 450,
+    2, 30, 450, 'medium',
     now() - interval '2 days', now() + interval '30 days',
     false, true
   ),
@@ -42,7 +42,7 @@ VALUES
     'Evaluate your understanding of ES6+, asynchronous JavaScript, closures, and static typing.',
     'Programming',
     'Choose the best answer for each question. Answers can be revisited before submission.',
-    2, 30, 450,
+    2, 30, 450, 'medium',
     now() - interval '2 days', now() + interval '30 days',
     false, true
   ),
@@ -53,7 +53,7 @@ VALUES
     'Dive deep into Server Components, React hooks, rendering lifecycles, and modern App Router patterns.',
     'Web Development',
     'Choose one option per question. Server validates all submissions atomically.',
-    2, 30, 450,
+    2, 30, 450, 'medium',
     now() - interval '2 days', now() + interval '30 days',
     false, false
   ),
@@ -64,7 +64,7 @@ VALUES
     'Test your fundamental CS skills in algorithmic complexity, trees, queues, and graph traversal.',
     'Computer Science',
     'Calculators not allowed. Analyze Big-O time and space tradeoffs for each question.',
-    2, 30, 600,
+    2, 30, 600, 'hard',
     now() - interval '2 days', now() + interval '30 days',
     false, false
   ),
@@ -75,7 +75,7 @@ VALUES
     'Explore Docker containers, CI/CD pipelines, DNS records, and serverless architectures.',
     'DevOps & Cloud',
     'This competitive quiz opens soon. Preview details and prepare with your study group.',
-    2, 30, 450,
+    2, 30, 450, 'medium',
     now() + interval '5 days', now() + interval '35 days',
     false, false
   ),
@@ -86,7 +86,7 @@ VALUES
     'Learn how to defend applications against XSS, CSRF, SQL injection, and cryptanalysis.',
     'Security',
     'Upcoming competitive security tournament. Attempts open on scheduled start date.',
-    2, 30, 600,
+    2, 30, 600, 'hard',
     now() + interval '7 days', now() + interval '37 days',
     false, false
   ),
@@ -97,7 +97,7 @@ VALUES
     'A beginner-friendly overview of supervised learning, transformer architectures, and LLMs.',
     'Artificial Intelligence',
     'Preview upcoming quiz. Score verified on leaderboard upon release.',
-    2, 30, 300,
+    2, 30, 300, 'easy',
     now() + interval '10 days', now() + interval '40 days',
     false, false
   ),
@@ -108,7 +108,7 @@ VALUES
     'A retrospective journey covering computing pioneers, early mechanical calculators, and tech folklore.',
     'General Tech',
     'This quiz availability window has ended. Past results and leaderboard remain viewable.',
-    2, 30, 300,
+    2, 30, 300, 'easy',
     now() - interval '40 days', now() - interval '5 days',
     false, false
   ),
@@ -119,7 +119,7 @@ VALUES
     'An archive quiz covering version control, branching strategies, rebase vs merge, and commit hygiene.',
     'Software Tools',
     'This quiz has concluded. Review archived rankings and solution keys.',
-    2, 30, 450,
+    2, 30, 450, 'medium',
     now() - interval '40 days', now() - interval '3 days',
     false, false
   )
@@ -131,6 +131,7 @@ ON CONFLICT (id) DO UPDATE SET
   marks_per_question = EXCLUDED.marks_per_question,
   seconds_per_question = EXCLUDED.seconds_per_question,
   duration_seconds = EXCLUDED.duration_seconds,
+  difficulty = EXCLUDED.difficulty,
   starts_at = EXCLUDED.starts_at,
   ends_at = EXCLUDED.ends_at,
   is_published = false,

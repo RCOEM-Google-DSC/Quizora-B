@@ -30,19 +30,12 @@ export async function GET() {
 
       const questionsCount = Array.isArray(q.questions) ? q.questions.length : 0;
 
-      let difficulty: 'easy' | 'medium' | 'hard' = 'medium';
-      if (q.duration_seconds <= 300) {
-        difficulty = 'easy';
-      } else if (q.duration_seconds >= 600) {
-        difficulty = 'hard';
-      }
-
       return {
         id: q.id,
         title: q.title,
         description: q.description || '',
         category: q.category || 'General',
-        difficulty,
+        difficulty: q.difficulty,
         marksPerQuestion: q.marks_per_question,
         durationSeconds: q.duration_seconds,
         timeLimit: q.duration_seconds,

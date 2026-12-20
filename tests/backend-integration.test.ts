@@ -10,9 +10,26 @@ import {
 const schema = readFileSync(resolve('supabase/schema.sql'), 'utf8');
 const policies = readFileSync(resolve('supabase/policies.sql'), 'utf8');
 const attemptsService = readFileSync(resolve('src/services/attempts.service.ts'), 'utf8');
+const quizCatalogRoute = readFileSync(resolve('src/app/api/quizzes/route.ts'), 'utf8');
+const quizDetailsRoute = readFileSync(resolve('src/app/api/quizzes/[id]/route.ts'), 'utf8');
+const quizAttemptView = readFileSync(resolve('src/components/quiz/QuizAttemptView.tsx'), 'utf8');
+const difficultyMigration = readFileSync(
+  resolve('supabase/migrations/20261220000000_add_quiz_difficulty.sql'),
+  'utf8'
+);
 
 describe('Backend database integration and security contracts', () => {
   describe('Database integrity', () => {
+    test('persists validated quiz difficulty and serves it from Supabase', () => {
+      assert.match(schema, /difficulty text NOT NULL DEFAULT 'medium'/);
+      assert.match(schema, /CONSTRAINT quizzes_difficulty_check/);
+      assert.match(difficultyMigration, /UPDATE public\.quizzes\s+SET difficulty = CASE/);
+      assert.match(quizCatalogRoute, /difficulty:\s*q\.difficulty/);
+      assert.match(quizDetailsRoute, /difficulty:\s*quiz\.difficulty/);
+      assert.match(quizAttemptView, /difficulty:\s*quizData\.data\.quiz\.difficulty/);
+      assert.doesNotMatch(quizCatalogRoute, /duration_seconds\s*<=\s*300/);
+    });
+
     test('keeps submitted attempts internally consistent', () => {
       assert.match(schema, /CONSTRAINT attempts_submission_state CHECK/);
       assert.match(schema, /status = 'submitted' AND submitted_at IS NOT NULL/);

@@ -80,7 +80,7 @@ export function QuizAttemptView({ quizId }: QuizAttemptViewProps) {
           title: quizData.data.quiz.title,
           description: quizData.data.quiz.description,
           category: quizData.data.quiz.category,
-          difficulty: "medium",
+          difficulty: quizData.data.quiz.difficulty,
           questionCount: quizData.data.quiz.questionCount,
           timeLimit: quizData.data.quiz.durationSeconds,
           timerMode: "quiz",
