@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS public.quizzes (
   marks_per_question integer NOT NULL DEFAULT 1 CHECK (marks_per_question > 0),
   seconds_per_question integer NOT NULL DEFAULT 30 CHECK (seconds_per_question > 0),
   duration_seconds integer NOT NULL CHECK (duration_seconds > 0),
+  difficulty text NOT NULL DEFAULT 'medium',
   starts_at timestamptz NOT NULL,
   ends_at timestamptz NOT NULL,
   is_published boolean NOT NULL DEFAULT false,
@@ -24,7 +25,9 @@ CREATE TABLE IF NOT EXISTS public.quizzes (
   created_by uuid REFERENCES public.profiles (id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT quizzes_valid_window CHECK (ends_at > starts_at)
+  CONSTRAINT quizzes_valid_window CHECK (ends_at > starts_at),
+  CONSTRAINT quizzes_difficulty_check
+    CHECK (difficulty IN ('easy', 'medium', 'hard'))
 );
 
 CREATE TABLE IF NOT EXISTS public.questions (
