@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { LogOut, User } from "lucide-react";
+import { LogOut, ShieldCheck, User } from "lucide-react";
 import QuizoraMark from "../intro/QuizoraMark";
 import s from "./landing.module.css";
 import { useAuth } from "@/context/AuthContext";
+import { useAdminAccess } from "@/hooks/useAdminAccess";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -16,6 +17,7 @@ import {
 
 export function LandingHeader() {
   const { user, isAuthenticated, isLoading, logout } = useAuth();
+  const { isAdmin } = useAdminAccess();
 
   return (
     <header className={s.header}>
@@ -43,6 +45,11 @@ export function LandingHeader() {
             <Link href="/profile" className={s.navLink}>
               Profile
             </Link>
+            {isAdmin && (
+              <Link href="/admin" className={s.navLink}>
+                Admin
+              </Link>
+            )}
             <DropdownMenu>
               <DropdownMenuTrigger
                 aria-label="Account menu"
@@ -73,6 +80,14 @@ export function LandingHeader() {
                     My Profile &amp; History
                   </DropdownMenuItem>
                 </Link>
+                {isAdmin && (
+                  <Link href="/admin">
+                    <DropdownMenuItem className="flex cursor-pointer items-center rounded-lg font-bold hover:bg-[#FFE94A] focus:bg-[#FFE94A]">
+                      <ShieldCheck className="mr-2 h-4 w-4" />
+                      Admin Console
+                    </DropdownMenuItem>
+                  </Link>
+                )}
                 <DropdownMenuSeparator className="bg-[#0F3D2E]/20" />
                 <DropdownMenuItem
                   onClick={logout}

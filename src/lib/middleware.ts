@@ -44,7 +44,7 @@ export async function updateSession(request: NextRequest) {
   } = await supabase.auth.getUser()
 
   // Protected routes that strictly require authentication
-  const isProtectedRoute = pathname.startsWith('/profile')
+  const isProtectedRoute = pathname.startsWith('/profile') || pathname.startsWith('/admin')
 
   if (!user && isProtectedRoute) {
     const url = request.nextUrl.clone()
