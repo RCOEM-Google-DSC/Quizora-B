@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { getPublicOrigin } from '@/lib/auth-redirect'
 import { getSupabaseConfig } from '@/lib/supabase'
 
 export async function updateSession(request: NextRequest) {
@@ -7,9 +8,19 @@ export async function updateSession(request: NextRequest) {
 
   // Forward OAuth/OTP callback parameters that land on root "/" (e.g. site URL fallback) to "/auth/callback"
   if (pathname === '/' && (searchParams.has('code') || searchParams.has('token_hash'))) {
+    const publicOrigin = new URL(getPublicOrigin(request))
     const callbackUrl = request.nextUrl.clone()
+    callbackUrl.protocol = publicOrigin.protocol
+    callbackUrl.host = publicOrigin.host
     callbackUrl.pathname = '/auth/callback'
     return NextResponse.redirect(callbackUrl)
+  }
+
+  // Allow auth callback handlers to exchange codes/tokens without middleware mutating auth cookies first
+  if (pathname.startsWith('/auth/callback') || pathname.startsWith('/auth/confirm')) {
+    return NextResponse.next({
+      request,
+    })
   }
 
   let supabaseResponse = NextResponse.next({
