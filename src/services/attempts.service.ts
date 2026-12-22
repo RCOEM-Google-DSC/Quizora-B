@@ -6,6 +6,26 @@ import {
   QuestionReview,
   OptionReview,
 } from '@/types/attempts';
+import { getRemainingSeconds } from '@/services/attempt-timing';
+
+interface SaveAnswerRpcResult {
+  question_id: string;
+  option_id: string | null;
+  answered_at: string;
+}
+
+function isSaveAnswerRpcResult(value: unknown): value is SaveAnswerRpcResult {
+  if (typeof value !== 'object' || value === null) return false;
+
+  return (
+    'question_id' in value &&
+    typeof value.question_id === 'string' &&
+    'option_id' in value &&
+    (typeof value.option_id === 'string' || value.option_id === null) &&
+    'answered_at' in value &&
+    typeof value.answered_at === 'string'
+  );
+}
 
 export class AttemptsService {
   /**
@@ -65,7 +85,7 @@ export class AttemptsService {
     const questionsCount = totalQuestions ?? 0;
 
     // 3. Check for an existing in_progress attempt (enforce strictly at most 1 active attempt)
-    const { data: existingAttempt } = await supabase
+    const { data: existingAttempt, error: existingAttemptError } = await supabase
       .from('attempts')
       .select('*')
       .eq('quiz_id', quizId)
@@ -75,27 +95,39 @@ export class AttemptsService {
       .limit(1)
       .maybeSingle();
 
+    if (existingAttemptError) {
+      throw new Error('Failed to check for an active attempt');
+    }
+
     if (existingAttempt) {
       if (forceRetake) {
         // Enforce single active attempt: finalize previous in-progress attempt before creating retake
         await this.submitAttempt(existingAttempt.id);
       } else {
-        // Calculate server remaining time
-        const startedTime = new Date(existingAttempt.started_at).getTime();
-        const elapsedSeconds = Math.max(0, Math.floor((now.getTime() - startedTime) / 1000));
-        const remainingSeconds = Math.max(0, quiz.duration_seconds - elapsedSeconds);
+        const remainingSeconds = getRemainingSeconds(
+          existingAttempt.started_at,
+          quiz.duration_seconds,
+          now.getTime()
+        );
         const isExpired = remainingSeconds <= 0;
 
         // If time expired, auto-submit the attempt
         if (isExpired) {
           await this.submitAttempt(existingAttempt.id);
-          // Continues below to start a fresh attempt
+          return {
+            attempt: await this.getAttempt(existingAttempt.id),
+            isResumed: true,
+          };
         } else {
           // Fetch previously saved answers for attempt recovery
-          const { data: savedAnswersList } = await supabase
+          const { data: savedAnswersList, error: savedAnswersError } = await supabase
             .from('answers')
             .select('question_id, option_id')
             .eq('attempt_id', existingAttempt.id);
+
+          if (savedAnswersError) {
+            throw new Error('Failed to recover saved answers');
+          }
 
           const savedAnswers: Record<string, string | null> = {};
           if (savedAnswersList) {
@@ -139,6 +171,24 @@ export class AttemptsService {
       .single();
 
     if (insertError || !newAttempt) {
+      if (insertError?.code === '23505') {
+        const { data: activeAttempt, error: activeAttemptError } = await supabase
+          .from('attempts')
+          .select('id')
+          .eq('quiz_id', quizId)
+          .eq('user_id', user.id)
+          .eq('status', 'in_progress')
+          .maybeSingle();
+
+        if (activeAttemptError) {
+          throw new Error('Failed to recover the active attempt');
+        }
+
+        if (activeAttempt) {
+          return this.startOrResumeAttempt(quizId);
+        }
+      }
+
       throw new Error(`Failed to create attempt: ${insertError?.message || 'Database error'}`);
     }
 
@@ -199,19 +249,21 @@ export class AttemptsService {
 
     // Calculate server-authoritative timer
     const now = Date.now();
-    const startedTime = new Date(attempt.started_at).getTime();
-    const elapsedSeconds = Math.max(0, Math.floor((now - startedTime) / 1000));
     const remainingSeconds =
       attempt.status === 'submitted'
         ? 0
-        : Math.max(0, quiz.duration_seconds - elapsedSeconds);
+        : getRemainingSeconds(attempt.started_at, quiz.duration_seconds, now);
     const isExpired = remainingSeconds <= 0 && attempt.status === 'in_progress';
 
     // Fetch saved answers
-    const { data: savedAnswersList } = await supabase
+    const { data: savedAnswersList, error: savedAnswersError } = await supabase
       .from('answers')
       .select('question_id, option_id')
       .eq('attempt_id', attempt.id);
+
+    if (savedAnswersError) {
+      throw new Error('Failed to recover saved answers');
+    }
 
     const savedAnswers: Record<string, string | null> = {};
     if (savedAnswersList) {
@@ -221,10 +273,14 @@ export class AttemptsService {
     }
 
     // Fetch total questions count
-    const { count: totalQuestions } = await supabase
+    const { count: totalQuestions, error: totalQuestionsError } = await supabase
       .from('questions')
       .select('id', { count: 'exact', head: true })
       .eq('quiz_id', attempt.quiz_id);
+
+    if (totalQuestionsError) {
+      throw new Error('Failed to load attempt question count');
+    }
 
     return {
       id: attempt.id,
@@ -255,107 +311,39 @@ export class AttemptsService {
     optionId: string | null
   ): Promise<{ success: boolean; questionId: string; optionId: string | null; answeredAt: string }> {
     const supabase = await createClient();
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
+    const { data, error } = await supabase.rpc('save_quiz_attempt_answer', {
+      target_attempt_id: attemptId,
+      target_question_id: questionId,
+      target_option_id: optionId,
+    });
 
-    if (authError || !user) {
-      throw new Error('Authentication required');
-    }
-
-    // 1. Verify attempt ownership, status and timer deadline
-    const { data: attempt, error: attemptError } = await supabase
-      .from('attempts')
-      .select('id, quiz_id, status, started_at')
-      .eq('id', attemptId)
-      .eq('user_id', user.id)
-      .single();
-
-    if (attemptError || !attempt) {
-      throw new Error(`Attempt not found or access denied: ${attemptError?.message || ''}`);
-    }
-
-    if (attempt.status !== 'in_progress') {
-      throw new Error('Cannot modify answers for a submitted attempt');
-    }
-
-    const { data: quiz, error: quizError } = await supabase
-      .from('quizzes')
-      .select('duration_seconds')
-      .eq('id', attempt.quiz_id)
-      .single();
-
-    if (quizError || !quiz) {
-      throw new Error(`Quiz not found: ${quizError?.message || ''}`);
-    }
-
-    const elapsedSeconds = (Date.now() - new Date(attempt.started_at).getTime()) / 1000;
-    // Allow 10 seconds grace period for network latency
-    if (elapsedSeconds > quiz.duration_seconds + 10) {
-      throw new Error('Time limit has expired. Please submit your attempt.');
-    }
-
-    const answeredAt = new Date().toISOString();
-
-    if (optionId === null) {
-      // Clear answer through an authorized UPDATE setting option_id to null
-      // Matches GRANT UPDATE (option_id) ON TABLE public.answers TO authenticated
-      const { data: existingAnswer } = await supabase
-        .from('answers')
-        .select('id')
-        .eq('attempt_id', attemptId)
-        .eq('question_id', questionId)
-        .maybeSingle();
-
-      if (existingAnswer) {
-        const { error: updateError } = await supabase
-          .from('answers')
-          .update({ option_id: null })
-          .eq('id', existingAnswer.id);
-
-        if (updateError) {
-          throw new Error(`Failed to clear answer: ${updateError.message}`);
-        }
-      }
-
-      return { success: true, questionId, optionId: null, answeredAt };
-    }
-
-    // 2. Check if answer already exists to cleanly separate INSERT vs UPDATE permissions
-    const { data: existingAnswer } = await supabase
-      .from('answers')
-      .select('id')
-      .eq('attempt_id', attemptId)
-      .eq('question_id', questionId)
-      .maybeSingle();
-
-    if (existingAnswer) {
-      // Matches GRANT UPDATE (option_id) ON TABLE public.answers TO authenticated
-      const { error: updateError } = await supabase
-        .from('answers')
-        .update({ option_id: optionId })
-        .eq('id', existingAnswer.id);
-
-      if (updateError) {
-        throw new Error(`Failed to update answer: ${updateError.message}`);
-      }
-    } else {
-      // Matches GRANT INSERT (attempt_id, question_id, option_id) ON TABLE public.answers TO authenticated
-      const { error: insertError } = await supabase
-        .from('answers')
-        .insert({
-          attempt_id: attemptId,
-          question_id: questionId,
-          option_id: optionId,
-        });
-
-      if (insertError) {
-        throw new Error(`Failed to insert answer: ${insertError.message}`);
+    if (error) {
+      switch (error.code) {
+        case '28000':
+          throw new Error('Authentication required');
+        case 'P0002':
+          throw new Error('Attempt not found or access denied');
+        case '55000':
+          throw new Error('Cannot modify answers for a submitted attempt');
+        case 'P0001':
+          throw new Error('Time limit has expired. Please submit your attempt.');
+        case '22023':
+          throw new Error('Invalid question or option');
+        default:
+          throw new Error('Failed to save answer');
       }
     }
 
-    return { success: true, questionId, optionId, answeredAt };
+    if (!isSaveAnswerRpcResult(data)) {
+      throw new Error('Failed to save answer');
+    }
+
+    return {
+      success: true,
+      questionId: data.question_id,
+      optionId: data.option_id,
+      answeredAt: data.answered_at,
+    };
   }
 
   /**

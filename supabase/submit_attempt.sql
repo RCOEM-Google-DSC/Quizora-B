@@ -36,7 +36,8 @@ BEGIN
   -- 1. Fetch attempt and verify ownership
   SELECT * INTO v_attempt
   FROM public.attempts
-  WHERE id = target_attempt_id AND user_id = v_user_id;
+  WHERE id = target_attempt_id AND user_id = v_user_id
+  FOR UPDATE;
 
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Attempt not found or access denied' USING ERRCODE = 'no_data_found';

@@ -17,6 +17,10 @@ const difficultyMigration = readFileSync(
   resolve('supabase/migrations/20261220000000_add_quiz_difficulty.sql'),
   'utf8'
 );
+const attemptIntegrityMigration = readFileSync(
+  resolve('supabase/migrations/20261222010000_harden_attempt_integrity.sql'),
+  'utf8'
+);
 const quizVisibilityMigration = readFileSync(
   resolve('supabase/migrations/20261222000000_restrict_upcoming_quiz_content.sql'),
   'utf8'
@@ -58,6 +62,18 @@ describe('Backend database integration and security contracts', () => {
         /CREATE UNIQUE INDEX IF NOT EXISTS idx_one_active_attempt_per_user_quiz/
       );
       assert.match(schema, /WHERE \(status = 'in_progress'\)/);
+    });
+
+    test('serializes answer saves and submissions for an attempt', () => {
+      assert.match(
+        attemptIntegrityMigration,
+        /FROM public\.attempts\s+WHERE id = target_attempt_id AND user_id = v_user_id\s+FOR UPDATE/
+      );
+      assert.match(
+        attemptIntegrityMigration,
+        /FROM public\.attempts AS attempt[\s\S]+?FOR UPDATE;[\s\S]+?INSERT INTO public\.answers[\s\S]+?ON CONFLICT \(attempt_id, question_id\) DO UPDATE/
+      );
+      assert.match(attemptIntegrityMigration, /save_quiz_attempt_answer\(uuid, uuid, uuid\)/);
     });
 
     test('locks published quizzes and validates answer keys', () => {
@@ -136,6 +152,12 @@ describe('Backend database integration and security contracts', () => {
   });
 
   describe('API input and authorization contracts', () => {
+    test('uses the atomic answer RPC and recovers a concurrent active-attempt insert', () => {
+      assert.match(attemptsService, /rpc\('save_quiz_attempt_answer'/);
+      assert.match(attemptsService, /insertError\?\.code === '23505'/);
+      assert.doesNotMatch(attemptsService, /duration_seconds \+ 10/);
+    });
+
     test('requires authentication for profile and attempt data', () => {
       assert.match(policies, /CREATE POLICY attempts_read_own/);
       assert.match(policies, /TO authenticated/);

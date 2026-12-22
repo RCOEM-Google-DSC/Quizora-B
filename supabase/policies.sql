@@ -539,10 +539,11 @@ BEGIN
     RAISE EXCEPTION 'Not authenticated' USING ERRCODE = 'insufficient_privilege';
   END IF;
 
-  -- 1. Fetch attempt and verify ownership
+  -- Serialize submissions and answer writes for this attempt.
   SELECT * INTO v_attempt
   FROM public.attempts
-  WHERE id = target_attempt_id AND user_id = v_user_id;
+  WHERE id = target_attempt_id AND user_id = v_user_id
+  FOR UPDATE;
 
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Attempt not found or access denied' USING ERRCODE = 'no_data_found';
@@ -669,6 +670,93 @@ $$;
 
 REVOKE ALL ON FUNCTION public.submit_quiz_attempt(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.submit_quiz_attempt(uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.save_quiz_attempt_answer(
+  target_attempt_id uuid,
+  target_question_id uuid,
+  target_option_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_user_id uuid;
+  v_attempt public.attempts%ROWTYPE;
+  v_duration_seconds integer;
+  v_answered_at timestamptz;
+BEGIN
+  v_user_id := auth.uid();
+  IF v_user_id IS NULL THEN
+    RAISE EXCEPTION 'Authentication required' USING ERRCODE = '28000';
+  END IF;
+
+  SELECT attempt.* INTO v_attempt
+  FROM public.attempts AS attempt
+  WHERE attempt.id = target_attempt_id
+    AND attempt.user_id = v_user_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Attempt not found or access denied' USING ERRCODE = 'P0002';
+  END IF;
+
+  IF v_attempt.status <> 'in_progress' THEN
+    RAISE EXCEPTION 'Cannot modify answers for a submitted attempt'
+      USING ERRCODE = '55000';
+  END IF;
+
+  SELECT quiz.duration_seconds INTO v_duration_seconds
+  FROM public.quizzes AS quiz
+  WHERE quiz.id = v_attempt.quiz_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Quiz not found' USING ERRCODE = 'P0002';
+  END IF;
+
+  IF statement_timestamp() >=
+    v_attempt.started_at + v_duration_seconds * interval '1 second' THEN
+    RAISE EXCEPTION 'Time limit has expired' USING ERRCODE = 'P0001';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public.questions AS question
+    WHERE question.id = target_question_id
+      AND question.quiz_id = v_attempt.quiz_id
+  ) THEN
+    RAISE EXCEPTION 'Invalid question for attempt' USING ERRCODE = '22023';
+  END IF;
+
+  IF target_option_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1
+    FROM public.question_options AS answer_option
+    WHERE answer_option.id = target_option_id
+      AND answer_option.question_id = target_question_id
+  ) THEN
+    RAISE EXCEPTION 'Invalid option for question' USING ERRCODE = '22023';
+  END IF;
+
+  INSERT INTO public.answers (attempt_id, question_id, option_id, answered_at)
+  VALUES (target_attempt_id, target_question_id, target_option_id, statement_timestamp())
+  ON CONFLICT (attempt_id, question_id) DO UPDATE
+  SET option_id = EXCLUDED.option_id,
+      answered_at = EXCLUDED.answered_at
+  RETURNING answered_at INTO v_answered_at;
+
+  RETURN jsonb_build_object(
+    'question_id', target_question_id,
+    'option_id', target_option_id,
+    'answered_at', v_answered_at
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.save_quiz_attempt_answer(uuid, uuid, uuid)
+  FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.save_quiz_attempt_answer(uuid, uuid, uuid)
+  TO authenticated;
 
 -- Admin Console RPC: Safely fetch full authoring quiz details (including explanations & is_correct)
 CREATE OR REPLACE FUNCTION public.get_admin_quiz_details(
