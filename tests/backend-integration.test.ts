@@ -17,6 +17,10 @@ const difficultyMigration = readFileSync(
   resolve('supabase/migrations/20261220000000_add_quiz_difficulty.sql'),
   'utf8'
 );
+const quizVisibilityMigration = readFileSync(
+  resolve('supabase/migrations/20261222000000_restrict_upcoming_quiz_content.sql'),
+  'utf8'
+);
 
 describe('Backend database integration and security contracts', () => {
   describe('Database integrity', () => {
@@ -28,6 +32,17 @@ describe('Backend database integration and security contracts', () => {
       assert.match(quizDetailsRoute, /difficulty:\s*quiz\.difficulty/);
       assert.match(quizAttemptView, /difficulty:\s*quizData\.data\.quiz\.difficulty/);
       assert.doesNotMatch(quizCatalogRoute, /duration_seconds\s*<=\s*300/);
+    });
+
+    test('restricts player question content to published quizzes in their live window', () => {
+      for (const sql of [policies, quizVisibilityMigration]) {
+        assert.match(sql, /get_published_quiz_question_counts/);
+        assert.match(sql, /quiz\.is_published\s+AND statement_timestamp\(\) >= quiz\.starts_at\s+AND statement_timestamp\(\) < quiz\.ends_at/);
+        assert.match(sql, /quiz\.created_by = \(SELECT auth\.uid\(\)\)/);
+      }
+      assert.match(quizDetailsRoute, /quiz\.is_published && availability === 'live'/);
+      assert.match(quizDetailsRoute, /get_published_quiz_question_counts/);
+      assert.match(quizCatalogRoute, /get_published_quiz_question_counts/);
     });
 
     test('keeps submitted attempts internally consistent', () => {

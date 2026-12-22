@@ -20,6 +20,11 @@ before the updated policies and seed scripts. It backfills difficulty for existi
 quizzes and enforces the supported values. Fresh databases receive the column
 through `schema.sql` and do not need this migration.
 
+For existing databases, also apply
+`migrations/20261222000000_restrict_upcoming_quiz_content.sql` to prevent players
+from reading question and option content before a published quiz starts. The
+published-quiz question-count RPC keeps counts available without exposing content.
+
 ## Seed data
 
 `seed.sql` is safe to rerun: its fixture rows use stable IDs and are upserted.
@@ -75,6 +80,25 @@ locking, submitted-attempt consistency, active-attempt uniqueness, and
 leaderboard best-attempt ranking. They are contract checks against the SQL
 files; run the scripts in a development or test Supabase project to validate
 the live database behavior.
+
+### Optional live RLS checks
+
+The Supabase integration tests can verify upcoming-content visibility and
+participant attempt isolation against a disposable test project. Configure
+these environment variables in the test shell (do not commit credentials):
+
+- `SUPABASE_TEST_URL` and `SUPABASE_TEST_ANON_KEY`
+- `SUPABASE_TEST_UPCOMING_QUIZ_ID` and `SUPABASE_TEST_UPCOMING_QUESTION_ID`
+- `SUPABASE_TEST_UNPUBLISHED_QUIZ_ID` and `SUPABASE_TEST_UNPUBLISHED_QUESTION_ID`
+- `SUPABASE_TEST_ADMIN_EMAIL` and `SUPABASE_TEST_ADMIN_PASSWORD`
+- `SUPABASE_TEST_PARTICIPANT_EMAIL` and `SUPABASE_TEST_PARTICIPANT_PASSWORD`
+- `SUPABASE_TEST_OTHER_PARTICIPANT_EMAIL` and `SUPABASE_TEST_OTHER_PARTICIPANT_PASSWORD`
+- `SUPABASE_TEST_PARTICIPANT_ATTEMPT_ID` and `SUPABASE_TEST_OTHER_ATTEMPT_ID`
+
+The upcoming fixture must be published but not yet started; the unpublished
+fixture must not be published. The two attempt IDs must belong to the
+corresponding disposable participant accounts. With those fixtures configured,
+run `npm test`.
 
 After applying the scripts, run these checks in the SQL Editor.
 

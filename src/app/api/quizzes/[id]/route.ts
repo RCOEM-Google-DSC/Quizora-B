@@ -2,6 +2,11 @@ import { NextRequest } from 'next/server';
 import { createClient } from '@/lib/server';
 import { apiSuccess, apiError } from '@/lib/api-response';
 
+interface PublishedQuizQuestionCount {
+  quiz_id: string;
+  question_count: number | string;
+}
+
 export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -37,16 +42,19 @@ export async function GET(
       availability = 'finished';
     }
 
-    // 2. Fetch safe questions & options (without answers/explanations)
-    const { data: rawQuestions, error: questionsError } = await supabase
-      .from('questions')
-      .select('id, quiz_id, text, position, question_options(id, question_id, text, position)')
-      .eq('quiz_id', quizId)
-      .order('position', { ascending: true });
+    const { data: questionCounts, error: questionCountsError } = await supabase.rpc(
+      'get_published_quiz_question_counts'
+    );
 
-    if (questionsError) {
-      return apiError(questionsError.message, 500);
+    if (questionCountsError) {
+      return apiError('Failed to load quiz question count', 500);
     }
+
+    const questionCount = Number(
+      (questionCounts as PublishedQuizQuestionCount[] | null)?.find(
+        (row) => row.quiz_id === quizId
+      )?.question_count || 0
+    );
 
     interface RawOption {
       id: string;
@@ -62,7 +70,22 @@ export async function GET(
       question_options?: RawOption[];
     }
 
-    const questions = ((rawQuestions || []) as unknown as RawQuestion[]).map((q) => {
+    let rawQuestions: RawQuestion[] = [];
+    if (quiz.is_published && availability === 'live') {
+      const { data, error: questionsError } = await supabase
+        .from('questions')
+        .select('id, quiz_id, text, position, question_options(id, question_id, text, position)')
+        .eq('quiz_id', quizId)
+        .order('position', { ascending: true });
+
+      if (questionsError) {
+        return apiError('Failed to load quiz questions', 500);
+      }
+
+      rawQuestions = (data || []) as unknown as RawQuestion[];
+    }
+
+    const questions = rawQuestions.map((q) => {
       const options = Array.isArray(q.question_options)
         ? [...q.question_options].sort((a, b) => a.position - b.position)
         : [];
@@ -95,7 +118,7 @@ export async function GET(
         endsAt: quiz.ends_at,
         isPublished: quiz.is_published,
         availability,
-        questionCount: questions.length,
+        questionCount,
       },
       questions,
     });
