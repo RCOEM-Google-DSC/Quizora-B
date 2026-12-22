@@ -1,13 +1,18 @@
 import { createClient } from '@/lib/server';
 import { apiSuccess, apiError } from '@/lib/api-response';
 
+interface PublishedQuizQuestionCount {
+  quiz_id: string;
+  question_count: number | string;
+}
+
 export async function GET() {
   try {
     const supabase = await createClient();
 
     const { data: quizzes, error } = await supabase
       .from('quizzes')
-      .select('*, questions(id)')
+      .select('*')
       .eq('is_published', true)
       .order('created_at', { ascending: false });
 
@@ -15,7 +20,21 @@ export async function GET() {
       return apiError(error.message, 500);
     }
 
+    const { data: questionCounts, error: questionCountsError } = await supabase.rpc(
+      'get_published_quiz_question_counts'
+    );
+
+    if (questionCountsError) {
+      return apiError('Failed to load quiz question counts', 500);
+    }
+
     const now = new Date();
+    const questionCountByQuizId = new Map(
+      ((questionCounts || []) as PublishedQuizQuestionCount[]).map((row) => [
+        row.quiz_id,
+        Number(row.question_count),
+      ])
+    );
 
     const formatted = (quizzes || []).map((q) => {
       const startsAt = new Date(q.starts_at);
@@ -27,8 +46,6 @@ export async function GET() {
       } else if (now >= endsAt) {
         availability = 'finished';
       }
-
-      const questionsCount = Array.isArray(q.questions) ? q.questions.length : 0;
 
       return {
         id: q.id,
@@ -44,7 +61,7 @@ export async function GET() {
         endsAt: q.ends_at,
         isFeatured: q.is_featured,
         availability,
-        questionCount: questionsCount,
+        questionCount: questionCountByQuizId.get(q.id) || 0,
         createdAt: q.created_at,
       };
     });
