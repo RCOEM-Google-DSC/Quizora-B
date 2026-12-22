@@ -11,9 +11,19 @@ Run the scripts in this order in the Supabase SQL Editor:
 2. `policies.sql` — row-level security, grants, answer-key protection, atomic answer saves (`save_quiz_attempt_answer()`), serialized submission (`submit_quiz_attempt()`), secure solution review (`get_submitted_quiz_review()`), and Admin Console RPCs (`get_admin_quiz_details()`, `admin_update_user_role()`).
 3. `seed.sql` or `seed_10_quizzes.sql` — repeatable development fixtures.
 
-If upgrading an existing database where `policies.sql` was previously applied, run `supabase/migrations/20261220010000_admin_console_rpcs.sql` in the SQL Editor.
+If upgrading an existing database where `policies.sql` was previously applied, run `supabase/migrations/20261220010000_admin_console_rpcs.sql` and `supabase/migrations/20261222010000_admin_invite_signup.sql` in the SQL Editor.
 
-The schema and policies must be applied before the seed script. `policies.sql` automatically creates and grants execution on `submit_quiz_attempt()`, `get_submitted_quiz_review()`, `get_admin_quiz_details()`, and `admin_update_user_role()` to authenticated users. Run these scripts only in a development or test Supabase project, not in production.
+The schema and policies must be applied before the seed script. `policies.sql` automatically creates and grants execution on `submit_quiz_attempt()`, `get_submitted_quiz_review()`, `get_admin_quiz_details()`, `admin_update_user_role()`, `claim_admin_role_with_code()`, and `verify_admin_invite_code()`. Run these scripts only in a development or test Supabase project, not in production.
+
+### Admin invite signup setup
+
+To enable self-service **Admin Sign Up** from `/register`, choose either option:
+1. **Server env vars**: set `ADMIN_INVITE_CODE` and `SUPABASE_SERVICE_ROLE_KEY` in `.env.local` / Vercel.
+2. **Database invite hash (works with Confirm Email ON and no service role key)**: apply `migrations/20261222010000_admin_invite_signup.sql` and insert a SHA-256 hash of your chosen secret code in the Supabase SQL Editor:
+   ```sql
+   INSERT INTO public.admin_invite_codes (label, code_hash, assigned_role)
+   VALUES ('org-admin', encode(sha256(convert_to('<YOUR_SECRET_INVITE_CODE>', 'UTF8')), 'hex'), 'quiz_admin');
+   ```
 
 For an existing database, apply `migrations/20261220000000_add_quiz_difficulty.sql`
 before the updated policies and seed scripts. It backfills difficulty for existing

@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useState, useEffect, useMemo } from "react";
 import { User, AuthState } from "@/types";
 import { createClient } from "@/lib/client";
+import { OAUTH_NEXT_COOKIE, sanitizeRedirectPath } from "@/lib/auth-redirect";
 
 export interface AuthResult {
   success: boolean;
@@ -15,7 +16,12 @@ export interface AuthContextType extends AuthState {
   isLoading: boolean;
   login: (email: string, password?: string) => Promise<AuthResult>;
   logout: () => Promise<void>;
-  register: (name: string, email: string, password?: string) => Promise<AuthResult>;
+  register: (
+    name: string,
+    email: string,
+    password?: string,
+    redirectToPath?: string
+  ) => Promise<AuthResult>;
   resetPassword: (email: string) => Promise<AuthResult>;
   updatePassword: (password: string) => Promise<AuthResult>;
   signInWithOAuth: (provider: "google" | "github", redirectToPath?: string) => Promise<AuthResult>;
@@ -108,13 +114,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const register = async (
     name: string,
     email: string,
-    password?: string
+    password?: string,
+    redirectToPath?: string
   ): Promise<AuthResult> => {
     try {
+      let emailRedirectTo: string | undefined;
+      if (typeof window !== "undefined") {
+        if (redirectToPath) {
+          const safeNext = sanitizeRedirectPath(redirectToPath, "/quizzes");
+          const secureFlag = window.location.protocol === "https:" ? "; Secure" : "";
+          document.cookie = `${OAUTH_NEXT_COOKIE}=${encodeURIComponent(
+            safeNext
+          )}; Path=/; Max-Age=3600; SameSite=Lax${secureFlag}`;
+        }
+        emailRedirectTo = `${window.location.origin}/auth/callback`;
+      }
+
       const { data, error } = await supabase.auth.signUp({
         email: email.trim(),
         password: password || "",
         options: {
+          emailRedirectTo,
           data: {
             full_name: name.trim(),
             name: name.trim(),
@@ -210,12 +230,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     redirectToPath?: string
   ): Promise<AuthResult> => {
     try {
-      const nextParam = redirectToPath
-        ? `?next=${encodeURIComponent(redirectToPath)}`
-        : "";
+      const safeNextPath = sanitizeRedirectPath(redirectToPath, "/quizzes");
+      if (typeof document !== "undefined") {
+        const secureFlag = window.location.protocol === "https:" ? "; Secure" : "";
+        document.cookie = `${OAUTH_NEXT_COOKIE}=${encodeURIComponent(
+          safeNextPath
+        )}; Path=/; Max-Age=600; SameSite=Lax${secureFlag}`;
+      }
+
+      // Keep OAuth redirectTo free of query parameters so exact /auth/callback
+      // entries in Supabase Redirect URLs never bounce back to a mismatched Site URL.
       const redirectTo =
         typeof window !== "undefined"
-          ? `${window.location.origin}/auth/callback${nextParam}`
+          ? `${window.location.origin}/auth/callback`
           : undefined;
 
       const { error } = await supabase.auth.signInWithOAuth({

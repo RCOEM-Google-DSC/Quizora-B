@@ -1,3 +1,5 @@
+export const OAUTH_NEXT_COOKIE = 'quizora_oauth_next'
+
 export interface OriginRequestLike {
   url: string
   headers: Pick<Headers, 'get'>
@@ -56,4 +58,38 @@ export function formatAuthCallbackError(message: string | null | undefined): str
     return 'Your sign-in session expired or started in a different browser or domain. Please try signing in again.'
   }
   return message
+}
+
+export type AuthRoleMode = 'user' | 'admin'
+
+export function resolveInitialAuthRoleMode(
+  modeParam: string | null,
+  redirectParam: string | null
+): AuthRoleMode {
+  if (modeParam === 'admin' || redirectParam?.startsWith('/admin')) {
+    return 'admin'
+  }
+  return 'user'
+}
+
+export function buildAuthPortalHref(
+  basePath: '/login' | '/register',
+  options: {
+    redirectParam?: string | null
+    email?: string
+    roleMode: AuthRoleMode
+  }
+): string {
+  const params = new URLSearchParams()
+  if (options.redirectParam) {
+    params.set('redirect', options.redirectParam)
+  }
+  if (options.email?.trim()) {
+    params.set('email', options.email.trim())
+  }
+  if (options.roleMode === 'admin') {
+    params.set('mode', 'admin')
+  }
+  const query = params.toString()
+  return query ? `${basePath}?${query}` : basePath
 }
