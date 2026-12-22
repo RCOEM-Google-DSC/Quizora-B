@@ -9,13 +9,14 @@ import { Label } from "@/components/ui/label";
 import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Lock } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { OAuthButtons } from "@/components/auth/OAuthButtons";
+import { formatAuthCallbackError } from "@/lib/auth-redirect";
 
 export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectParam = searchParams.get("redirect");
   const emailParam = searchParams.get("email") || "";
-  const errorParam = searchParams.get("error");
+  const errorParam = formatAuthCallbackError(searchParams.get("error"));
 
   const { login } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
