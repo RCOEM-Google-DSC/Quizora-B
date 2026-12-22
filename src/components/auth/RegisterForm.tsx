@@ -6,15 +6,23 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { AlertCircle, ArrowRight, CheckCircle2, Eye, EyeOff, Loader2, Lock } from "lucide-react";
+import { AlertCircle, ArrowRight, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Lock } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { OAuthButtons } from "@/components/auth/OAuthButtons";
+import {
+  AuthRoleToggle,
+  type AuthRoleMode,
+  buildAuthPortalHref,
+  resolveInitialAuthRoleMode,
+} from "@/components/auth/AuthRoleToggle";
+import { formatAuthCallbackError } from "@/lib/auth-redirect";
 
 interface FormErrors {
   name?: string;
   email?: string;
   password?: string;
   confirmPassword?: string;
+  inviteCode?: string;
 }
 
 const strengthLabels = ["too short", "weak", "okay", "strong", "champion"];
@@ -32,11 +40,16 @@ export function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectParam = searchParams.get("redirect");
-  const errorParam = searchParams.get("error");
+  const modeParam = searchParams.get("mode");
+  const errorParam = formatAuthCallbackError(searchParams.get("error"));
 
-  const { register } = useAuth();
+  const { register, login, logout } = useAuth();
+  const [roleMode, setRoleMode] = useState<AuthRoleMode>(() =>
+    resolveInitialAuthRoleMode(modeParam, redirectParam)
+  );
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [showInviteCode, setShowInviteCode] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [serverError, setServerError] = useState<string | null>(errorParam);
   const [userAlreadyExists, setUserAlreadyExists] = useState(false);
@@ -47,6 +60,7 @@ export function RegisterForm() {
     email: "",
     password: "",
     confirmPassword: "",
+    inviteCode: "",
   });
 
   const validate = () => {
@@ -76,13 +90,112 @@ export function RegisterForm() {
       newErrors.confirmPassword = "Passwords do not match";
     }
 
+    if (roleMode === "admin" && !formData.inviteCode.trim()) {
+      newErrors.inviteCode = "Admin invite code is required";
+    }
+
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
-  const loginHref = redirectParam
-    ? `/login?redirect=${encodeURIComponent(redirectParam)}&email=${encodeURIComponent(formData.email.trim())}`
-    : `/login?email=${encodeURIComponent(formData.email.trim())}`;
+  const loginHref = buildAuthPortalHref("/login", {
+    redirectParam,
+    email: formData.email,
+    roleMode,
+  });
+
+  const handleModeChange = (nextMode: AuthRoleMode) => {
+    setRoleMode(nextMode);
+    setServerError(null);
+    setUserAlreadyExists(false);
+    setVerificationNotice(null);
+    setErrors({});
+  };
+
+  const handleAdminSubmit = async () => {
+    const trimmedName = formData.name.trim();
+    const trimmedEmail = formData.email.trim();
+    const trimmedInvite = formData.inviteCode.trim();
+
+    try {
+      const signupRes = await fetch("/api/auth/admin-signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: trimmedName,
+          email: trimmedEmail,
+          password: formData.password,
+          inviteCode: trimmedInvite,
+        }),
+      });
+      const signupJson = await signupRes.json();
+
+      if (!signupRes.ok) {
+        setIsLoading(false);
+        setServerError(signupJson?.error || "Failed to register admin account.");
+        if (signupRes.status === 409) {
+          setUserAlreadyExists(true);
+        }
+        return;
+      }
+
+      if (signupJson?.data?.mode === "service_role") {
+        const loginResult = await login(trimmedEmail, formData.password);
+        setIsLoading(false);
+        if (!loginResult.success) {
+          setServerError(
+            loginResult.error || "Admin account created! Please sign in on the Admin Login tab."
+          );
+          return;
+        }
+        router.push("/admin");
+        return;
+      }
+
+      const result = await register(
+        trimmedName,
+        trimmedEmail,
+        formData.password,
+        `/login?mode=admin&activateAdmin=1&email=${encodeURIComponent(trimmedEmail)}`
+      );
+      if (!result.success) {
+        setIsLoading(false);
+        setServerError(result.error || "Failed to create admin account.");
+        if (result.userAlreadyExists) {
+          setUserAlreadyExists(true);
+        }
+        return;
+      }
+
+      if (result.requiresEmailVerification) {
+        setIsLoading(false);
+        setVerificationNotice(
+          "Invite code verified! Please confirm your email from your inbox, then sign in on the Admin Login tab with your invite code to activate your Admin role."
+        );
+        return;
+      }
+
+      const claimRes = await fetch("/api/auth/admin-claim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ inviteCode: trimmedInvite }),
+      });
+      const claimJson = await claimRes.json();
+
+      if (!claimRes.ok) {
+        await logout();
+        setIsLoading(false);
+        setServerError(claimJson?.error || "Could not verify admin invite code.");
+        return;
+      }
+
+      setIsLoading(false);
+      router.push("/admin");
+    } catch {
+      setIsLoading(false);
+      setServerError("Network error while creating admin account. Please try again.");
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -92,6 +205,11 @@ export function RegisterForm() {
     if (!validate()) return;
 
     setIsLoading(true);
+
+    if (roleMode === "admin") {
+      await handleAdminSubmit();
+      return;
+    }
 
     const result = await register(formData.name.trim(), formData.email.trim(), formData.password);
 
@@ -138,16 +256,29 @@ export function RegisterForm() {
         className="absolute -top-3 left-8 h-6 w-24 -rotate-3 border border-[#0F3D2E]/30 bg-[#FFE94A]/90"
       />
 
+      <AuthRoleToggle roleMode={roleMode} onChange={handleModeChange} context="register" />
+
       <div className="mb-6 space-y-2">
         <p className="font-mono text-xs font-bold uppercase tracking-wider text-[#0F3D2E]/70">
-          Q1. Who are you?
+          {roleMode === "admin" ? "Admin Onboarding" : "Q1. Who are you?"}
         </p>
         <h1 className="font-[family-name:var(--font-display)] text-4xl font-extrabold leading-none tracking-tight">
-          Create your{" "}
-          <span className="bg-[linear-gradient(transparent_58%,#FFE94A_58%)]">account</span>
+          {roleMode === "admin" ? (
+            <>
+              Admin{" "}
+              <span className="bg-[linear-gradient(transparent_58%,#FFE94A_58%)]">sign up</span>
+            </>
+          ) : (
+            <>
+              Create your{" "}
+              <span className="bg-[linear-gradient(transparent_58%,#FFE94A_58%)]">account</span>
+            </>
+          )}
         </h1>
         <p className="text-sm font-medium text-[#0F3D2E]/75">
-          Sign up to compete in quizzes and claim top leaderboard spots
+          {roleMode === "admin"
+            ? "Create an authorized Quiz Admin account using your organization invite code"
+            : "Sign up to compete in quizzes and claim top leaderboard spots"}
         </p>
 
         {redirectParam && (
@@ -283,6 +414,41 @@ export function RegisterForm() {
           )}
         </div>
 
+        {roleMode === "admin" && (
+          <div className="space-y-2 rounded-[12px] border-2 border-[#0F3D2E] bg-[#FFF8DC] p-3.5 shadow-[3px_3px_0_#0F3D2E]">
+            <Label htmlFor="inviteCode" className={labelClass}>
+              <span className="inline-flex items-center gap-1.5">
+                <KeyRound className="h-3.5 w-3.5" />
+                Admin Invite Code
+              </span>
+            </Label>
+            <div className="relative">
+              <Input
+                id="inviteCode"
+                type={showInviteCode ? "text" : "password"}
+                placeholder="Enter organization admin code"
+                value={formData.inviteCode}
+                onChange={(e) => setFormData({ ...formData, inviteCode: e.target.value })}
+                className={`${inputClass} pr-10 ${errors.inviteCode ? "border-[#E5484D]" : ""}`}
+              />
+              <button
+                type="button"
+                aria-label={showInviteCode ? "Hide invite code" : "Show invite code"}
+                onClick={() => setShowInviteCode(!showInviteCode)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#0F3D2E]/70 hover:text-[#0F3D2E]"
+              >
+                {showInviteCode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+            <p className="text-[11px] font-semibold text-[#0F3D2E]/75">
+              Required to grant Quiz Admin authoring privileges. Contact your Super Admin if you don&apos;t have one.
+            </p>
+            {errors.inviteCode && (
+              <p className="text-xs font-bold text-[#E5484D]">{errors.inviteCode}</p>
+            )}
+          </div>
+        )}
+
         <Button
           type="submit"
           disabled={isLoading}
@@ -291,18 +457,25 @@ export function RegisterForm() {
           {isLoading ? (
             <>
               <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#0F3D2E]" />
-              Creating account...
+              {roleMode === "admin" ? "Creating admin account..." : "Creating account..."}
             </>
           ) : (
             <>
-              Create Account
+              {roleMode === "admin" ? "Create Admin Account" : "Create Account"}
               <ArrowRight className="ml-2 h-4 w-4" />
             </>
           )}
         </Button>
       </form>
 
-      <OAuthButtons redirectParam={redirectParam} onError={(err) => setServerError(err)} />
+      {roleMode === "user" ? (
+        <OAuthButtons redirectParam={redirectParam} onError={(err) => setServerError(err)} />
+      ) : (
+        <div className="mt-5 rounded-[10px] border-2 border-dashed border-[#0F3D2E]/35 bg-[#FFFDF5] p-3 text-center text-xs font-semibold text-[#0F3D2E]/75">
+          Admin registration uses email &amp; an organization invite code. Existing admins can use
+          Google/GitHub on the Admin Login tab.
+        </div>
+      )}
 
       <div className="mt-6 text-center text-sm font-semibold text-[#0F3D2E]/80">
         Already have an account?{" "}

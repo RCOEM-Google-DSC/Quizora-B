@@ -3,6 +3,7 @@ import { type EmailOtpType } from '@supabase/supabase-js'
 import { type NextRequest, NextResponse } from 'next/server'
 import { getSupabaseConfig } from '@/lib/supabase'
 import {
+  OAUTH_NEXT_COOKIE,
   formatAuthCallbackError,
   getPublicOrigin,
   sanitizeRedirectPath,
@@ -19,7 +20,17 @@ function redirectWithCookies(url: string, cookiesToApply: PendingCookie[]): Next
   for (const { name, value, options } of cookiesToApply) {
     response.cookies.set(name, value, options)
   }
+  response.cookies.set(OAUTH_NEXT_COOKIE, '', { path: '/', maxAge: 0 })
   return response
+}
+
+function safeDecodeCookieValue(value: string | undefined): string | null {
+  if (!value) return null
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -31,7 +42,8 @@ export async function handleSupabaseAuthCallback(request: NextRequest): Promise<
   const code = searchParams.get('code')
   const tokenHash = searchParams.get('token_hash')
   const type = searchParams.get('type') as EmailOtpType | null
-  const nextPath = sanitizeRedirectPath(searchParams.get('next'), '/quizzes')
+  const cookieNext = safeDecodeCookieValue(request.cookies.get(OAUTH_NEXT_COOKIE)?.value)
+  const nextPath = sanitizeRedirectPath(searchParams.get('next') ?? cookieNext, '/quizzes')
   const oauthError = searchParams.get('error_description') || searchParams.get('error')
 
   const baseUrl = getPublicOrigin(request)

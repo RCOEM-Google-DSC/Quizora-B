@@ -9,6 +9,7 @@ import {
 } from '../src/lib/auth-redirect.ts';
 
 const authCallbackHelperSource = readFileSync(resolve('src/lib/auth-callback.ts'), 'utf8');
+const authContextSource = readFileSync(resolve('src/context/AuthContext.tsx'), 'utf8');
 const callbackRouteSource = readFileSync(resolve('src/app/auth/callback/route.ts'), 'utf8');
 const confirmRouteSource = readFileSync(resolve('src/app/auth/confirm/route.ts'), 'utf8');
 const middlewareSource = readFileSync(resolve('src/lib/middleware.ts'), 'utf8');
@@ -69,7 +70,10 @@ describe('OAuth callback public origin and PKCE resilience', () => {
   test('binds cookies directly to redirect responses and tolerates duplicate callback requests', () => {
     assert.match(authCallbackHelperSource, /NextResponse\.redirect\(url\)/);
     assert.match(authCallbackHelperSource, /response\.cookies\.set\(name,\s*value,\s*options\)/);
+    assert.match(authCallbackHelperSource, /OAUTH_NEXT_COOKIE/);
     assert.match(authCallbackHelperSource, /supabase\.auth\.getUser\(\)/);
+    assert.match(authContextSource, /window\.location\.origin\}\/auth\/callback`/);
+    assert.match(authContextSource, /OAUTH_NEXT_COOKIE/);
     assert.match(callbackRouteSource, /handleSupabaseAuthCallback/);
     assert.match(confirmRouteSource, /handleSupabaseAuthCallback/);
     assert.match(middlewareSource, /pathname\.startsWith\('\/auth\/callback'\)/);
