@@ -171,6 +171,10 @@ export class AttemptsService {
       .single();
 
     if (insertError || !newAttempt) {
+      if (insertError?.code === 'P0003') {
+        throw new Error(insertError.message);
+      }
+
       if (insertError?.code === '23505') {
         const { data: activeAttempt, error: activeAttemptError } = await supabase
           .from('attempts')
@@ -321,6 +325,8 @@ export class AttemptsService {
       switch (error.code) {
         case '28000':
           throw new Error('Authentication required');
+        case 'P0003':
+          throw new Error(error.message);
         case 'P0002':
           throw new Error('Attempt not found or access denied');
         case '55000':
@@ -366,6 +372,9 @@ export class AttemptsService {
     });
 
     if (error) {
+      if (error.code === 'P0003') {
+        throw new Error(error.message);
+      }
       throw new Error(`Submission failed: ${error.message}`);
     }
 

@@ -8,7 +8,7 @@ data for Quizora-B.
 Run the scripts in this order in the Supabase SQL Editor:
 
 1. `schema.sql` — core schema, tables, constraints, unique active attempt index, triggers, and Realtime publication.
-2. `policies.sql` — row-level security, grants, answer-key protection, atomic answer saves (`save_quiz_attempt_answer()`), serialized submission (`submit_quiz_attempt()`), secure solution review (`get_submitted_quiz_review()`), and Admin Console RPCs (`get_admin_quiz_details()`, `admin_update_user_role()`).
+2. `policies.sql` — row-level security, grants, answer-key protection, database-backed player rate limits, atomic answer saves (`save_quiz_attempt_answer()`), serialized submission (`submit_quiz_attempt()`), secure solution review (`get_submitted_quiz_review()`), and Admin Console RPCs (`get_admin_quiz_details()`, `admin_update_user_role()`).
 3. `seed.sql` or `seed_10_quizzes.sql` — repeatable development fixtures.
 
 If upgrading an existing database where `policies.sql` was previously applied, run `supabase/migrations/20261220010000_admin_console_rpcs.sql` and `supabase/migrations/20261222010000_admin_invite_signup.sql` in the SQL Editor.
@@ -39,6 +39,13 @@ For existing databases, apply
 `migrations/20261222010000_harden_attempt_integrity.sql` after the quiz-content
 visibility migration. It serializes answer saves and submissions per attempt
 and makes answer retries idempotent.
+
+For existing databases, then apply
+`migrations/20261222020000_player_api_rate_limits.sql`. It limits authenticated
+users to 5 attempt starts per 10 minutes, 60 answer writes per minute, and 10
+submissions per minute. The database enforces these limits for both API and
+direct authenticated database writes. Supabase Auth sign-in rate limits are
+managed separately in the Supabase Auth settings.
 
 ## Seed data
 
