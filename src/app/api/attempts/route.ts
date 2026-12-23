@@ -16,12 +16,15 @@ export async function POST(request: NextRequest) {
     return apiSuccess(result, result.isResumed ? 200 : 201);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Internal Server Error';
-    const status = message.includes('Authentication required')
+    const isRateLimited = message.includes('Rate limit exceeded');
+    const status = isRateLimited
+      ? 429
+      : message.includes('Authentication required')
       ? 401
       : message.includes('not found')
       ? 404
       : 400;
 
-    return apiError(message, status);
+    return apiError(message, status, isRateLimited ? 'rate_limited' : undefined);
   }
 }

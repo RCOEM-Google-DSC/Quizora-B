@@ -8,17 +8,44 @@ data for Quizora-B.
 Run the scripts in this order in the Supabase SQL Editor:
 
 1. `schema.sql` — core schema, tables, constraints, unique active attempt index, triggers, and Realtime publication.
-2. `policies.sql` — row-level security, grants, answer-key protection, atomic submission (`submit_quiz_attempt()`), secure solution review (`get_submitted_quiz_review()`), and Admin Console RPCs (`get_admin_quiz_details()`, `admin_update_user_role()`).
+2. `policies.sql` — row-level security, grants, answer-key protection, database-backed player rate limits, atomic answer saves (`save_quiz_attempt_answer()`), serialized submission (`submit_quiz_attempt()`), secure solution review (`get_submitted_quiz_review()`), and Admin Console RPCs (`get_admin_quiz_details()`, `admin_update_user_role()`).
 3. `seed.sql` or `seed_10_quizzes.sql` — repeatable development fixtures.
 
-If upgrading an existing database where `policies.sql` was previously applied, run `supabase/migrations/20261220010000_admin_console_rpcs.sql` in the SQL Editor.
+If upgrading an existing database where `policies.sql` was previously applied, run `supabase/migrations/20261220010000_admin_console_rpcs.sql` and `supabase/migrations/20261222010000_admin_invite_signup.sql` in the SQL Editor.
 
-The schema and policies must be applied before the seed script. `policies.sql` automatically creates and grants execution on `submit_quiz_attempt()`, `get_submitted_quiz_review()`, `get_admin_quiz_details()`, and `admin_update_user_role()` to authenticated users. Run these scripts only in a development or test Supabase project, not in production.
+The schema and policies must be applied before the seed script. `policies.sql` automatically creates and grants execution on `submit_quiz_attempt()`, `get_submitted_quiz_review()`, `get_admin_quiz_details()`, `admin_update_user_role()`, `claim_admin_role_with_code()`, and `verify_admin_invite_code()`. Run these scripts only in a development or test Supabase project, not in production.
+
+### Admin invite signup setup
+
+To enable self-service **Admin Sign Up** from `/register`, choose either option:
+1. **Server env vars**: set `ADMIN_INVITE_CODE` and `SUPABASE_SERVICE_ROLE_KEY` in `.env.local` / Vercel.
+2. **Database invite hash (works with Confirm Email ON and no service role key)**: apply `migrations/20261222010000_admin_invite_signup.sql` and insert a SHA-256 hash of your chosen secret code in the Supabase SQL Editor:
+   ```sql
+   INSERT INTO public.admin_invite_codes (label, code_hash, assigned_role)
+   VALUES ('org-admin', encode(sha256(convert_to('<YOUR_SECRET_INVITE_CODE>', 'UTF8')), 'hex'), 'quiz_admin');
+   ```
 
 For an existing database, apply `migrations/20261220000000_add_quiz_difficulty.sql`
 before the updated policies and seed scripts. It backfills difficulty for existing
 quizzes and enforces the supported values. Fresh databases receive the column
 through `schema.sql` and do not need this migration.
+
+For existing databases, also apply
+`migrations/20261222000000_restrict_upcoming_quiz_content.sql` to prevent players
+from reading question and option content before a published quiz starts. The
+published-quiz question-count RPC keeps counts available without exposing content.
+
+For existing databases, apply
+`migrations/20261222010000_harden_attempt_integrity.sql` after the quiz-content
+visibility migration. It serializes answer saves and submissions per attempt
+and makes answer retries idempotent.
+
+For existing databases, then apply
+`migrations/20261222020000_player_api_rate_limits.sql`. It limits authenticated
+users to 5 attempt starts per 10 minutes, 60 answer writes per minute, and 10
+submissions per minute. The database enforces these limits for both API and
+direct authenticated database writes. Supabase Auth sign-in rate limits are
+managed separately in the Supabase Auth settings.
 
 ## Seed data
 
@@ -92,6 +119,25 @@ production. Configure these additional environment variables before running
 Google sign-in itself still needs a manual check on the deployed domain; use a
 disposable account and confirm the callback returns to the same hostname that
 started authentication.
+
+### Optional live RLS checks
+
+The Supabase integration tests can verify upcoming-content visibility and
+participant attempt isolation against a disposable test project. Configure
+these environment variables in the test shell (do not commit credentials):
+
+- `SUPABASE_TEST_URL` and `SUPABASE_TEST_ANON_KEY`
+- `SUPABASE_TEST_UPCOMING_QUIZ_ID` and `SUPABASE_TEST_UPCOMING_QUESTION_ID`
+- `SUPABASE_TEST_UNPUBLISHED_QUIZ_ID` and `SUPABASE_TEST_UNPUBLISHED_QUESTION_ID`
+- `SUPABASE_TEST_ADMIN_EMAIL` and `SUPABASE_TEST_ADMIN_PASSWORD`
+- `SUPABASE_TEST_PARTICIPANT_EMAIL` and `SUPABASE_TEST_PARTICIPANT_PASSWORD`
+- `SUPABASE_TEST_OTHER_PARTICIPANT_EMAIL` and `SUPABASE_TEST_OTHER_PARTICIPANT_PASSWORD`
+- `SUPABASE_TEST_PARTICIPANT_ATTEMPT_ID` and `SUPABASE_TEST_OTHER_ATTEMPT_ID`
+
+The upcoming fixture must be published but not yet started; the unpublished
+fixture must not be published. The two attempt IDs must belong to the
+corresponding disposable participant accounts. With those fixtures configured,
+run `npm test`.
 
 After applying the scripts, run these checks in the SQL Editor.
 

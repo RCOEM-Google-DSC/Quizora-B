@@ -16,6 +16,173 @@ $$;
 REVOKE ALL ON FUNCTION public.is_quiz_admin() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.is_quiz_admin() TO anon, authenticated;
 
+CREATE TABLE IF NOT EXISTS public.quiz_api_rate_limits (
+  user_id uuid NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  action text NOT NULL CHECK (
+    action IN ('attempt_start', 'answer_save', 'attempt_submit')
+  ),
+  window_started_at timestamptz NOT NULL,
+  request_count integer NOT NULL CHECK (request_count > 0),
+  PRIMARY KEY (user_id, action)
+);
+
+ALTER TABLE public.quiz_api_rate_limits ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.quiz_api_rate_limits FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.consume_quiz_api_rate_limit(target_action text)
+RETURNS TABLE (is_allowed boolean, retry_after_seconds integer)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_user_id uuid;
+  v_limit integer;
+  v_window_seconds integer;
+  v_now timestamptz;
+  v_window_started_at timestamptz;
+  v_request_count integer;
+BEGIN
+  v_user_id := auth.uid();
+  IF v_user_id IS NULL THEN
+    RAISE EXCEPTION 'Authentication required' USING ERRCODE = '28000';
+  END IF;
+
+  CASE target_action
+    WHEN 'attempt_start' THEN
+      v_limit := 5;
+      v_window_seconds := 600;
+    WHEN 'answer_save' THEN
+      v_limit := 60;
+      v_window_seconds := 60;
+    WHEN 'attempt_submit' THEN
+      v_limit := 10;
+      v_window_seconds := 60;
+    ELSE
+      RAISE EXCEPTION 'Invalid rate limit action' USING ERRCODE = '22023';
+  END CASE;
+
+  v_now := clock_timestamp();
+
+  INSERT INTO public.quiz_api_rate_limits AS current_limit (
+    user_id,
+    action,
+    window_started_at,
+    request_count
+  )
+  VALUES (v_user_id, target_action, v_now, 1)
+  ON CONFLICT (user_id, action) DO UPDATE
+  SET window_started_at = CASE
+        WHEN current_limit.window_started_at
+          + make_interval(secs => v_window_seconds) <= v_now
+          THEN v_now
+        ELSE current_limit.window_started_at
+      END,
+      request_count = CASE
+        WHEN current_limit.window_started_at
+          + make_interval(secs => v_window_seconds) <= v_now
+          THEN 1
+        ELSE LEAST(current_limit.request_count + 1, v_limit + 1)
+      END
+  RETURNING current_limit.window_started_at, current_limit.request_count
+  INTO v_window_started_at, v_request_count;
+
+  is_allowed := v_request_count <= v_limit;
+  retry_after_seconds := CASE
+    WHEN is_allowed THEN 0
+    ELSE GREATEST(
+      1,
+      CEIL(EXTRACT(EPOCH FROM (
+        v_window_started_at + make_interval(secs => v_window_seconds) - v_now
+      )))::integer
+    )
+  END;
+  RETURN NEXT;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.consume_quiz_api_rate_limit(text)
+  FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.enforce_quiz_api_rate_limit()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_allowed boolean;
+  v_retry_after_seconds integer;
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  IF TG_TABLE_NAME = 'answers' AND TG_OP = 'INSERT' THEN
+    IF EXISTS (
+      SELECT 1
+      FROM public.answers AS existing_answer
+      WHERE existing_answer.attempt_id = NEW.attempt_id
+        AND existing_answer.question_id = NEW.question_id
+    ) THEN
+      RETURN NEW;
+    END IF;
+  END IF;
+
+  SELECT rate_limit.is_allowed, rate_limit.retry_after_seconds
+  INTO v_allowed, v_retry_after_seconds
+  FROM public.consume_quiz_api_rate_limit(TG_ARGV[0]) AS rate_limit;
+
+  IF NOT v_allowed THEN
+    RAISE EXCEPTION 'Rate limit exceeded. Retry after % seconds.',
+      v_retry_after_seconds
+      USING ERRCODE = 'P0003';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.enforce_quiz_api_rate_limit()
+  FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS quiz_attempt_start_rate_limit ON public.attempts;
+CREATE TRIGGER quiz_attempt_start_rate_limit
+  BEFORE INSERT ON public.attempts
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_quiz_api_rate_limit('attempt_start');
+
+DROP TRIGGER IF EXISTS quiz_answer_save_rate_limit ON public.answers;
+CREATE TRIGGER quiz_answer_save_rate_limit
+  BEFORE INSERT OR UPDATE ON public.answers
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_quiz_api_rate_limit('answer_save');
+
+DROP TRIGGER IF EXISTS quiz_attempt_submit_rate_limit ON public.attempts;
+CREATE TRIGGER quiz_attempt_submit_rate_limit
+  BEFORE UPDATE OF status ON public.attempts
+  FOR EACH ROW
+  WHEN (OLD.status = 'in_progress' AND NEW.status = 'submitted')
+  EXECUTE FUNCTION public.enforce_quiz_api_rate_limit('attempt_submit');
+
+CREATE OR REPLACE FUNCTION public.get_published_quiz_question_counts()
+RETURNS TABLE (quiz_id uuid, question_count bigint)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT quiz.id, count(question.id)
+  FROM public.quizzes AS quiz
+  LEFT JOIN public.questions AS question ON question.quiz_id = quiz.id
+  WHERE quiz.is_published
+  GROUP BY quiz.id;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_published_quiz_question_counts() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_published_quiz_question_counts()
+  TO anon, authenticated;
+
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.quizzes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.questions ENABLE ROW LEVEL SECURITY;
@@ -95,7 +262,11 @@ CREATE POLICY questions_read_available_quizzes
       FROM public.quizzes AS quiz
       WHERE quiz.id = questions.quiz_id
         AND (
-          quiz.is_published
+          (
+            quiz.is_published
+            AND statement_timestamp() >= quiz.starts_at
+            AND statement_timestamp() < quiz.ends_at
+          )
           OR quiz.created_by = (SELECT auth.uid())
           OR (SELECT public.is_quiz_admin())
         )
@@ -181,7 +352,11 @@ CREATE POLICY question_options_read_available_quizzes
       JOIN public.quizzes AS quiz ON quiz.id = question.quiz_id
       WHERE question.id = question_options.question_id
         AND (
-          quiz.is_published
+          (
+            quiz.is_published
+            AND statement_timestamp() >= quiz.starts_at
+            AND statement_timestamp() < quiz.ends_at
+          )
           OR quiz.created_by = (SELECT auth.uid())
           OR (SELECT public.is_quiz_admin())
         )
@@ -513,10 +688,11 @@ BEGIN
     RAISE EXCEPTION 'Not authenticated' USING ERRCODE = 'insufficient_privilege';
   END IF;
 
-  -- 1. Fetch attempt and verify ownership
+  -- Serialize submissions and answer writes for this attempt.
   SELECT * INTO v_attempt
   FROM public.attempts
-  WHERE id = target_attempt_id AND user_id = v_user_id;
+  WHERE id = target_attempt_id AND user_id = v_user_id
+  FOR UPDATE;
 
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Attempt not found or access denied' USING ERRCODE = 'no_data_found';
@@ -643,6 +819,93 @@ $$;
 
 REVOKE ALL ON FUNCTION public.submit_quiz_attempt(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.submit_quiz_attempt(uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.save_quiz_attempt_answer(
+  target_attempt_id uuid,
+  target_question_id uuid,
+  target_option_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_user_id uuid;
+  v_attempt public.attempts%ROWTYPE;
+  v_duration_seconds integer;
+  v_answered_at timestamptz;
+BEGIN
+  v_user_id := auth.uid();
+  IF v_user_id IS NULL THEN
+    RAISE EXCEPTION 'Authentication required' USING ERRCODE = '28000';
+  END IF;
+
+  SELECT attempt.* INTO v_attempt
+  FROM public.attempts AS attempt
+  WHERE attempt.id = target_attempt_id
+    AND attempt.user_id = v_user_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Attempt not found or access denied' USING ERRCODE = 'P0002';
+  END IF;
+
+  IF v_attempt.status <> 'in_progress' THEN
+    RAISE EXCEPTION 'Cannot modify answers for a submitted attempt'
+      USING ERRCODE = '55000';
+  END IF;
+
+  SELECT quiz.duration_seconds INTO v_duration_seconds
+  FROM public.quizzes AS quiz
+  WHERE quiz.id = v_attempt.quiz_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Quiz not found' USING ERRCODE = 'P0002';
+  END IF;
+
+  IF statement_timestamp() >=
+    v_attempt.started_at + v_duration_seconds * interval '1 second' THEN
+    RAISE EXCEPTION 'Time limit has expired' USING ERRCODE = 'P0001';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public.questions AS question
+    WHERE question.id = target_question_id
+      AND question.quiz_id = v_attempt.quiz_id
+  ) THEN
+    RAISE EXCEPTION 'Invalid question for attempt' USING ERRCODE = '22023';
+  END IF;
+
+  IF target_option_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1
+    FROM public.question_options AS answer_option
+    WHERE answer_option.id = target_option_id
+      AND answer_option.question_id = target_question_id
+  ) THEN
+    RAISE EXCEPTION 'Invalid option for question' USING ERRCODE = '22023';
+  END IF;
+
+  INSERT INTO public.answers (attempt_id, question_id, option_id, answered_at)
+  VALUES (target_attempt_id, target_question_id, target_option_id, statement_timestamp())
+  ON CONFLICT (attempt_id, question_id) DO UPDATE
+  SET option_id = EXCLUDED.option_id,
+      answered_at = EXCLUDED.answered_at
+  RETURNING answered_at INTO v_answered_at;
+
+  RETURN jsonb_build_object(
+    'question_id', target_question_id,
+    'option_id', target_option_id,
+    'answered_at', v_answered_at
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.save_quiz_attempt_answer(uuid, uuid, uuid)
+  FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.save_quiz_attempt_answer(uuid, uuid, uuid)
+  TO authenticated;
 
 -- Admin Console RPC: Safely fetch full authoring quiz details (including explanations & is_correct)
 CREATE OR REPLACE FUNCTION public.get_admin_quiz_details(
@@ -812,3 +1075,106 @@ $$;
 
 REVOKE ALL ON FUNCTION public.admin_update_user_role(uuid, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_update_user_role(uuid, text) TO authenticated;
+
+-- Admin Invite Signup Table & RPC: allow invite-code verified admin signup without exposing hashes
+CREATE TABLE IF NOT EXISTS public.admin_invite_codes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  label text NOT NULL DEFAULT 'default',
+  code_hash text NOT NULL UNIQUE,
+  assigned_role text NOT NULL DEFAULT 'quiz_admin' CHECK (assigned_role IN ('quiz_admin', 'quiz_host')),
+  is_active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.admin_invite_codes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.admin_invite_codes FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.claim_admin_role_with_code(
+  p_invite_code text
+)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_user_id uuid;
+  v_current_role text;
+  v_target_role text;
+  v_code_hash text;
+BEGIN
+  v_user_id := auth.uid();
+  IF v_user_id IS NULL THEN
+    RAISE EXCEPTION 'Not authenticated' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  IF p_invite_code IS NULL OR btrim(p_invite_code) = '' THEN
+    RAISE EXCEPTION 'Admin invite code is required' USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+
+  v_code_hash := encode(sha256(convert_to(btrim(p_invite_code), 'UTF8')), 'hex');
+
+  SELECT assigned_role INTO v_target_role
+  FROM public.admin_invite_codes
+  WHERE code_hash = v_code_hash
+    AND is_active = true
+  LIMIT 1;
+
+  IF v_target_role IS NULL THEN
+    RAISE EXCEPTION 'Invalid or inactive admin invite code' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  SELECT role INTO v_current_role
+  FROM public.profiles
+  WHERE id = v_user_id;
+
+  IF v_current_role IS NULL THEN
+    RAISE EXCEPTION 'User profile not found' USING ERRCODE = 'no_data_found';
+  END IF;
+
+  IF v_current_role = 'participant' THEN
+    UPDATE public.profiles
+    SET role = v_target_role
+    WHERE id = v_user_id;
+    RETURN v_target_role;
+  END IF;
+
+  RETURN v_current_role;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.claim_admin_role_with_code(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.claim_admin_role_with_code(text) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.verify_admin_invite_code(
+  p_invite_code text
+)
+RETURNS boolean
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_code_hash text;
+  v_exists boolean;
+BEGIN
+  IF p_invite_code IS NULL OR btrim(p_invite_code) = '' THEN
+    RETURN false;
+  END IF;
+
+  v_code_hash := encode(sha256(convert_to(btrim(p_invite_code), 'UTF8')), 'hex');
+
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.admin_invite_codes
+    WHERE code_hash = v_code_hash
+      AND is_active = true
+  ) INTO v_exists;
+
+  RETURN COALESCE(v_exists, false);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.verify_admin_invite_code(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.verify_admin_invite_code(text) TO anon, authenticated;

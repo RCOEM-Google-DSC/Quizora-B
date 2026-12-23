@@ -17,6 +17,18 @@ const difficultyMigration = readFileSync(
   resolve('supabase/migrations/20261220000000_add_quiz_difficulty.sql'),
   'utf8'
 );
+const attemptIntegrityMigration = readFileSync(
+  resolve('supabase/migrations/20261222010000_harden_attempt_integrity.sql'),
+  'utf8'
+);
+const playerRateLimitsMigration = readFileSync(
+  resolve('supabase/migrations/20261222020000_player_api_rate_limits.sql'),
+  'utf8'
+);
+const quizVisibilityMigration = readFileSync(
+  resolve('supabase/migrations/20261222000000_restrict_upcoming_quiz_content.sql'),
+  'utf8'
+);
 
 describe('Backend database integration and security contracts', () => {
   describe('Database integrity', () => {
@@ -28,6 +40,17 @@ describe('Backend database integration and security contracts', () => {
       assert.match(quizDetailsRoute, /difficulty:\s*quiz\.difficulty/);
       assert.match(quizAttemptView, /difficulty:\s*quizData\.data\.quiz\.difficulty/);
       assert.doesNotMatch(quizCatalogRoute, /duration_seconds\s*<=\s*300/);
+    });
+
+    test('restricts player question content to published quizzes in their live window', () => {
+      for (const sql of [policies, quizVisibilityMigration]) {
+        assert.match(sql, /get_published_quiz_question_counts/);
+        assert.match(sql, /quiz\.is_published\s+AND statement_timestamp\(\) >= quiz\.starts_at\s+AND statement_timestamp\(\) < quiz\.ends_at/);
+        assert.match(sql, /quiz\.created_by = \(SELECT auth\.uid\(\)\)/);
+      }
+      assert.match(quizDetailsRoute, /quiz\.is_published && availability === 'live'/);
+      assert.match(quizDetailsRoute, /get_published_quiz_question_counts/);
+      assert.match(quizCatalogRoute, /get_published_quiz_question_counts/);
     });
 
     test('keeps submitted attempts internally consistent', () => {
@@ -43,6 +66,36 @@ describe('Backend database integration and security contracts', () => {
         /CREATE UNIQUE INDEX IF NOT EXISTS idx_one_active_attempt_per_user_quiz/
       );
       assert.match(schema, /WHERE \(status = 'in_progress'\)/);
+    });
+
+    test('serializes answer saves and submissions for an attempt', () => {
+      assert.match(
+        attemptIntegrityMigration,
+        /FROM public\.attempts\s+WHERE id = target_attempt_id AND user_id = v_user_id\s+FOR UPDATE/
+      );
+      assert.match(
+        attemptIntegrityMigration,
+        /FROM public\.attempts AS attempt[\s\S]+?FOR UPDATE;[\s\S]+?INSERT INTO public\.answers[\s\S]+?ON CONFLICT \(attempt_id, question_id\) DO UPDATE/
+      );
+      assert.match(attemptIntegrityMigration, /save_quiz_attempt_answer\(uuid, uuid, uuid\)/);
+    });
+
+    test('enforces database-backed limits for attempt starts, answer writes, and submissions', () => {
+      for (const sql of [policies, playerRateLimitsMigration]) {
+        assert.match(sql, /PRIMARY KEY \(user_id, action\)/);
+        assert.match(sql, /WHEN 'attempt_start' THEN\s+v_limit := 5;\s+v_window_seconds := 600/);
+        assert.match(sql, /WHEN 'answer_save' THEN\s+v_limit := 60;\s+v_window_seconds := 60/);
+        assert.match(sql, /WHEN 'attempt_submit' THEN\s+v_limit := 10;\s+v_window_seconds := 60/);
+        assert.match(sql, /quiz_attempt_start_rate_limit/);
+        assert.match(sql, /quiz_answer_save_rate_limit/);
+        assert.match(sql, /quiz_attempt_submit_rate_limit/);
+        assert.match(sql, /Rate limit exceeded\. Retry after % seconds\./);
+        assert.match(sql, /REVOKE ALL ON TABLE public\.quiz_api_rate_limits FROM PUBLIC, anon, authenticated/);
+      }
+      assert.match(
+        playerRateLimitsMigration,
+        /TG_TABLE_NAME = 'answers' AND TG_OP = 'INSERT'[\s\S]+?existing_answer\.question_id = NEW\.question_id/
+      );
     });
 
     test('locks published quizzes and validates answer keys', () => {
@@ -121,6 +174,25 @@ describe('Backend database integration and security contracts', () => {
   });
 
   describe('API input and authorization contracts', () => {
+    test('uses the atomic answer RPC and recovers a concurrent active-attempt insert', () => {
+      assert.match(attemptsService, /rpc\('save_quiz_attempt_answer'/);
+      assert.match(attemptsService, /insertError\?\.code === '23505'/);
+      assert.doesNotMatch(attemptsService, /duration_seconds \+ 10/);
+    });
+
+    test('returns HTTP 429 when a player rate limit is reached', () => {
+      assert.match(attemptsService, /case 'P0003':\s+throw new Error\(error\.message\)/);
+      for (const routePath of [
+        'src/app/api/attempts/route.ts',
+        'src/app/api/attempts/[id]/answers/route.ts',
+        'src/app/api/attempts/[id]/submit/route.ts',
+      ]) {
+        const route = readFileSync(resolve(routePath), 'utf8');
+        assert.match(route, /message\.includes\('Rate limit exceeded'\)/);
+        assert.match(route, /apiError\(message, status, isRateLimited \? 'rate_limited'/);
+      }
+    });
+
     test('requires authentication for profile and attempt data', () => {
       assert.match(policies, /CREATE POLICY attempts_read_own/);
       assert.match(policies, /TO authenticated/);

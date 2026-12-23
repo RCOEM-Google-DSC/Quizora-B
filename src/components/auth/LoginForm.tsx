@@ -6,20 +6,28 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Lock } from "lucide-react";
+import { AlertCircle, ArrowRight, Eye, EyeOff, KeyRound, Loader2, Lock } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { OAuthButtons } from "@/components/auth/OAuthButtons";
-import { formatAuthCallbackError } from "@/lib/auth-redirect";
+import {
+  buildAuthPortalHref,
+  formatAuthCallbackError,
+  sanitizeRedirectPath,
+} from "@/lib/auth-redirect";
 
 export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectParam = searchParams.get("redirect");
+  const activateAdminParam = searchParams.get("activateAdmin") === "1";
   const emailParam = searchParams.get("email") || "";
   const errorParam = formatAuthCallbackError(searchParams.get("error"));
 
-  const { login } = useAuth();
+  const { login, logout } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
+  const [showActivationField, setShowActivationField] = useState(activateAdminParam);
+  const [showInviteCode, setShowInviteCode] = useState(false);
+  const [inviteCode, setInviteCode] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [serverError, setServerError] = useState<string | null>(errorParam);
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
@@ -62,14 +70,53 @@ export function LoginForm() {
       return;
     }
 
-    setIsLoading(false);
-    const targetUrl = redirectParam || "/quizzes";
-    router.push(targetUrl);
+    const trimmedInvite = inviteCode.trim();
+    if (trimmedInvite) {
+      try {
+        const claimRes = await fetch("/api/auth/admin-claim", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ inviteCode: trimmedInvite }),
+        });
+        const claimPayload = await claimRes.json();
+        if (!claimRes.ok) {
+          await logout();
+          setIsLoading(false);
+          setServerError(claimPayload?.error || "Invalid or inactive admin invite code.");
+          return;
+        }
+      } catch {
+        await logout();
+        setIsLoading(false);
+        setServerError("Unable to verify admin invite code. Please try again.");
+        return;
+      }
+    }
+
+    if (redirectParam) {
+      setIsLoading(false);
+      router.push(sanitizeRedirectPath(redirectParam, "/quizzes"));
+      return;
+    }
+
+    try {
+      const res = await fetch("/api/admin/me", { cache: "no-store" });
+      const payload = await res.json();
+      setIsLoading(false);
+      if (res.ok && payload?.data?.isAdmin) {
+        router.push("/admin");
+        return;
+      }
+    } catch {
+      setIsLoading(false);
+    }
+
+    router.push("/quizzes");
   };
 
-  const registerHref = redirectParam
-    ? `/register?redirect=${encodeURIComponent(redirectParam)}`
-    : "/register";
+  const registerHref = buildAuthPortalHref("/register", {
+    redirectParam,
+  });
 
   const inputClass =
     "h-11 bg-[#FFFDF5] border-2 border-[#0F3D2E] text-[#0F3D2E] font-medium rounded-[10px] placeholder:text-[#0F3D2E]/40 focus-visible:ring-[#0F3D2E]";
@@ -91,7 +138,7 @@ export function LoginForm() {
           <span className="bg-[linear-gradient(transparent_58%,#FFE94A_58%)]">back</span>
         </h1>
         <p className="text-sm font-medium text-[#0F3D2E]/75">
-          Enter your credentials to access your account &amp; compete
+          Sign in with your account — your dashboard and tools adapt automatically to your role
         </p>
 
         {redirectParam && (
@@ -163,6 +210,63 @@ export function LoginForm() {
           </div>
           {errors.password && <p className="text-xs font-bold text-[#E5484D]">{errors.password}</p>}
         </div>
+
+        {showActivationField ? (
+          <div className="space-y-2 rounded-[12px] border-2 border-[#0F3D2E] bg-[#FFF8DC] p-3.5 shadow-[3px_3px_0_#0F3D2E]">
+            <div className="flex items-center justify-between gap-2">
+              <Label
+                htmlFor="loginInviteCode"
+                className="font-mono text-xs font-bold uppercase tracking-wider text-[#0F3D2E]"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <KeyRound className="h-3.5 w-3.5" />
+                  Admin Invite Code
+                </span>
+              </Label>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowActivationField(false);
+                  setInviteCode("");
+                }}
+                className="text-[11px] font-bold text-[#0F3D2E]/70 underline hover:text-[#0F3D2E]"
+              >
+                Hide
+              </button>
+            </div>
+            <div className="relative">
+              <Input
+                id="loginInviteCode"
+                type={showInviteCode ? "text" : "password"}
+                placeholder="Enter invite code (first-time activation only)"
+                value={inviteCode}
+                onChange={(e) => setInviteCode(e.target.value)}
+                className={`${inputClass} pr-10`}
+              />
+              <button
+                type="button"
+                aria-label={showInviteCode ? "Hide invite code" : "Show invite code"}
+                onClick={() => setShowInviteCode(!showInviteCode)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#0F3D2E]/70 hover:text-[#0F3D2E]"
+              >
+                {showInviteCode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+            <p className="text-[11px] font-semibold text-[#0F3D2E]/75">
+              Only needed on your first sign-in after confirming a new Admin signup.
+            </p>
+          </div>
+        ) : (
+          <div className="text-right">
+            <button
+              type="button"
+              onClick={() => setShowActivationField(true)}
+              className="text-xs font-bold text-[#0F3D2E]/75 underline hover:text-[#0F3D2E]"
+            >
+              Signed up as Admin? Activate with invite code
+            </button>
+          </div>
+        )}
 
         <Button
           type="submit"

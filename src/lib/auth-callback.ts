@@ -3,6 +3,7 @@ import { type EmailOtpType } from '@supabase/supabase-js'
 import { type NextRequest, NextResponse } from 'next/server'
 import { getSupabaseConfig } from '@/lib/supabase'
 import {
+  OAUTH_NEXT_COOKIE,
   formatAuthCallbackError,
   getPublicOrigin,
   sanitizeRedirectPath,
@@ -19,7 +20,49 @@ function redirectWithCookies(url: string, cookiesToApply: PendingCookie[]): Next
   for (const { name, value, options } of cookiesToApply) {
     response.cookies.set(name, value, options)
   }
+  response.cookies.set(OAUTH_NEXT_COOKIE, '', { path: '/', maxAge: 0 })
   return response
+}
+
+function safeDecodeCookieValue(value: string | undefined): string | null {
+  if (!value) return null
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return null
+  }
+}
+
+const ADMIN_ROLE_SET = new Set(['super_admin', 'quiz_admin', 'quiz_host'])
+
+async function resolvePostAuthRedirectUrl(
+  supabase: ReturnType<typeof createServerClient>,
+  baseUrl: string,
+  explicitNext: string | null
+): Promise<string> {
+  if (explicitNext) {
+    return `${baseUrl}${sanitizeRedirectPath(explicitNext, '/quizzes')}`
+  }
+
+  try {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    if (user?.id) {
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', user.id)
+        .maybeSingle()
+      if (profile?.role && ADMIN_ROLE_SET.has(profile.role)) {
+        return `${baseUrl}/admin`
+      }
+    }
+  } catch {
+    // Fall back cleanly to /quizzes if role lookup fails during callback
+  }
+
+  return `${baseUrl}/quizzes`
 }
 
 /**
@@ -31,11 +74,11 @@ export async function handleSupabaseAuthCallback(request: NextRequest): Promise<
   const code = searchParams.get('code')
   const tokenHash = searchParams.get('token_hash')
   const type = searchParams.get('type') as EmailOtpType | null
-  const nextPath = sanitizeRedirectPath(searchParams.get('next'), '/quizzes')
+  const cookieNext = safeDecodeCookieValue(request.cookies.get(OAUTH_NEXT_COOKIE)?.value)
+  const explicitNext = searchParams.get('next') ?? cookieNext
   const oauthError = searchParams.get('error_description') || searchParams.get('error')
 
   const baseUrl = getPublicOrigin(request)
-  const redirectUrl = `${baseUrl}${nextPath}`
 
   if (oauthError) {
     console.error('OAuth callback error from provider:', oauthError)
@@ -68,13 +111,15 @@ export async function handleSupabaseAuthCallback(request: NextRequest): Promise<
   if (code) {
     const { error } = await supabase.auth.exchangeCodeForSession(code)
     if (!error) {
-      return redirectWithCookies(redirectUrl, pendingCookies)
+      const targetUrl = await resolvePostAuthRedirectUrl(supabase, baseUrl, explicitNext)
+      return redirectWithCookies(targetUrl, pendingCookies)
     }
 
     // Handle duplicate callback hits/back-navigation when session cookies are already valid
     const { data: userData, error: userError } = await supabase.auth.getUser()
     if (!userError && userData?.user) {
-      return redirectWithCookies(redirectUrl, pendingCookies)
+      const targetUrl = await resolvePostAuthRedirectUrl(supabase, baseUrl, explicitNext)
+      return redirectWithCookies(targetUrl, pendingCookies)
     }
 
     console.error('OAuth code exchange failed:', error.message)
@@ -91,7 +136,8 @@ export async function handleSupabaseAuthCallback(request: NextRequest): Promise<
       token_hash: tokenHash,
     })
     if (!error) {
-      return redirectWithCookies(redirectUrl, pendingCookies)
+      const targetUrl = await resolvePostAuthRedirectUrl(supabase, baseUrl, explicitNext)
+      return redirectWithCookies(targetUrl, pendingCookies)
     }
 
     console.error('OTP verification failed:', error.message)

@@ -1,10 +1,20 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert';
+import { getRemainingSeconds } from '../src/services/attempt-timing.ts';
 
 // Comprehensive test suite for Member 2 Attempt Engine & Scoring
 describe('Quiz Attempt Engine & Server-Side Scoring Tests', () => {
 
   describe('1. Attempt Creation & Recovery', () => {
+    test('calculates remaining time from the server deadline without extending it', () => {
+      const startedAt = '2026-12-22T00:00:00.000Z';
+      const startedAtMs = Date.parse(startedAt);
+
+      assert.equal(getRemainingSeconds(startedAt, 300, startedAtMs + 299_000), 1);
+      assert.equal(getRemainingSeconds(startedAt, 300, startedAtMs + 300_000), 0);
+      assert.equal(getRemainingSeconds(startedAt, 300, startedAtMs + 310_000), 0);
+    });
+
     test('creates fresh in_progress attempt with authoritative duration', () => {
       const quiz = {
         id: 'quiz-1',
@@ -30,11 +40,9 @@ describe('Quiz Attempt Engine & Server-Side Scoring Tests', () => {
 
     test('recovers existing active attempt and accurately calculates server countdown', () => {
       const durationSeconds = 300;
-      // Started 100 seconds ago
-      const startedAt = new Date(Date.now() - 100 * 1000).toISOString();
-      const now = Date.now();
-      const elapsed = Math.floor((now - new Date(startedAt).getTime()) / 1000);
-      const remainingSeconds = Math.max(0, durationSeconds - elapsed);
+      const now = Date.parse('2026-12-22T00:01:40.000Z');
+      const startedAt = '2026-12-22T00:00:00.000Z';
+      const remainingSeconds = getRemainingSeconds(startedAt, durationSeconds, now);
 
       const savedAnswers = {
         'q-1': 'opt-1',
@@ -81,23 +89,13 @@ describe('Quiz Attempt Engine & Server-Side Scoring Tests', () => {
   describe('3. Expired Attempt Enforcement', () => {
     test('detects expired attempt when elapsed time exceeds duration', () => {
       const durationSeconds = 300;
-      // Started 350 seconds ago
-      const startedAt = new Date(Date.now() - 350 * 1000).toISOString();
-      const elapsed = Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000);
-      const remainingSeconds = Math.max(0, durationSeconds - elapsed);
+      const startedAt = '2026-12-22T00:00:00.000Z';
+      const now = Date.parse('2026-12-22T00:05:50.000Z');
+      const remainingSeconds = getRemainingSeconds(startedAt, durationSeconds, now);
       const isExpired = remainingSeconds <= 0;
 
       assert.strictEqual(isExpired, true);
       assert.strictEqual(remainingSeconds, 0);
-    });
-
-    test('rejects answer saves beyond duration plus grace period', () => {
-      const durationSeconds = 300;
-      const gracePeriod = 10;
-      const elapsedSeconds = 320; // 20s past deadline
-
-      const isAllowed = elapsedSeconds <= durationSeconds + gracePeriod;
-      assert.strictEqual(isAllowed, false);
     });
   });
 
