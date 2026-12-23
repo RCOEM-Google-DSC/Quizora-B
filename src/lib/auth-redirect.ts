@@ -77,8 +77,8 @@ export function buildAuthPortalHref(
   options: {
     redirectParam?: string | null
     email?: string
-    roleMode: AuthRoleMode
-  }
+    roleMode?: AuthRoleMode
+  } = {}
 ): string {
   const params = new URLSearchParams()
   if (options.redirectParam) {

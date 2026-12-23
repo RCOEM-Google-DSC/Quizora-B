@@ -101,7 +101,6 @@ export function RegisterForm() {
   const loginHref = buildAuthPortalHref("/login", {
     redirectParam,
     email: formData.email,
-    roleMode,
   });
 
   const handleModeChange = (nextMode: AuthRoleMode) => {
@@ -156,7 +155,7 @@ export function RegisterForm() {
         trimmedName,
         trimmedEmail,
         formData.password,
-        `/login?mode=admin&activateAdmin=1&email=${encodeURIComponent(trimmedEmail)}`
+        `/login?activateAdmin=1&email=${encodeURIComponent(trimmedEmail)}`
       );
       if (!result.success) {
         setIsLoading(false);
@@ -170,7 +169,7 @@ export function RegisterForm() {
       if (result.requiresEmailVerification) {
         setIsLoading(false);
         setVerificationNotice(
-          "Invite code verified! Please confirm your email from your inbox, then sign in on the Admin Login tab with your invite code to activate your Admin role."
+          "Invite code verified! Please confirm your email from your inbox, then sign in on the Login page with your invite code to activate Admin access."
         );
         return;
       }
@@ -472,8 +471,8 @@ export function RegisterForm() {
         <OAuthButtons redirectParam={redirectParam} onError={(err) => setServerError(err)} />
       ) : (
         <div className="mt-5 rounded-[10px] border-2 border-dashed border-[#0F3D2E]/35 bg-[#FFFDF5] p-3 text-center text-xs font-semibold text-[#0F3D2E]/75">
-          Admin registration uses email &amp; an organization invite code. Existing admins can use
-          Google/GitHub on the Admin Login tab.
+          Admin registration uses email &amp; an organization invite code. Existing admins can sign
+          in directly on the common Login page.
         </div>
       )}
 

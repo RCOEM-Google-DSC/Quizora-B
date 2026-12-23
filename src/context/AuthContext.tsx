@@ -230,12 +230,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     redirectToPath?: string
   ): Promise<AuthResult> => {
     try {
-      const safeNextPath = sanitizeRedirectPath(redirectToPath, "/quizzes");
       if (typeof document !== "undefined") {
         const secureFlag = window.location.protocol === "https:" ? "; Secure" : "";
-        document.cookie = `${OAUTH_NEXT_COOKIE}=${encodeURIComponent(
-          safeNextPath
-        )}; Path=/; Max-Age=600; SameSite=Lax${secureFlag}`;
+        if (redirectToPath) {
+          const safeNextPath = sanitizeRedirectPath(redirectToPath, "/quizzes");
+          document.cookie = `${OAUTH_NEXT_COOKIE}=${encodeURIComponent(
+            safeNextPath
+          )}; Path=/; Max-Age=600; SameSite=Lax${secureFlag}`;
+        } else {
+          document.cookie = `${OAUTH_NEXT_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${secureFlag}`;
+        }
       }
 
       // Keep OAuth redirectTo free of query parameters so exact /auth/callback
