@@ -51,8 +51,7 @@ export function OAuthButtons({ redirectParam, onError }: OAuthButtonsProps) {
 
   const handleOAuth = async (provider: "google" | "github") => {
     setActiveProvider(provider);
-    const targetUrl = redirectParam || "/quizzes";
-    const result = await signInWithOAuth(provider, targetUrl);
+    const result = await signInWithOAuth(provider, redirectParam || undefined);
 
     if (!result.success) {
       setActiveProvider(null);

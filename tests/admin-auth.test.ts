@@ -73,12 +73,12 @@ describe('Admin & User Login/Signup separation', () => {
     }
   });
 
-  test('enforces Admin role verification on Admin Login and invite validation on Admin Signup', () => {
-    assert.match(loginFormSource, /<AuthRoleToggle[\s\S]*context="login"/);
+  test('uses a common Login form with role-based routing while keeping User/Admin toggle on Signup', () => {
+    assert.doesNotMatch(loginFormSource, /<AuthRoleToggle/);
     assert.match(loginFormSource, /fetch\("\/api\/auth\/admin-claim"/);
     assert.match(loginFormSource, /fetch\("\/api\/admin\/me"/);
-    assert.match(loginFormSource, /!payload\?\.data\?\.isAdmin/);
-    assert.match(loginFormSource, /await logout\(\)/);
+    assert.match(loginFormSource, /payload\?\.data\?\.isAdmin/);
+    assert.match(loginFormSource, /router\.push\("\/admin"\)/);
 
     assert.match(registerFormSource, /<AuthRoleToggle[\s\S]*context="register"/);
     assert.match(registerFormSource, /fetch\("\/api\/auth\/admin-signup"/);
