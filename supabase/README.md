@@ -103,6 +103,23 @@ leaderboard best-attempt ranking. They are contract checks against the SQL
 files; run the scripts in a development or test Supabase project to validate
 the live database behavior.
 
+### Optional live player-flow check
+
+The player-flow integration test uses a disposable participant account and a
+published quiz whose availability window is currently live. It creates or
+resumes an attempt, saves and reloads an answer, submits, verifies duplicate
+submission behavior and answer review, and waits for the score Realtime event.
+The test leaves its attempt and score in the test project, so do not point it at
+production. Configure these additional environment variables before running
+`npm test`:
+
+- `SUPABASE_TEST_PLAYER_EMAIL` and `SUPABASE_TEST_PLAYER_PASSWORD`
+- `SUPABASE_TEST_LIVE_QUIZ_ID`
+
+Google sign-in itself still needs a manual check on the deployed domain; use a
+disposable account and confirm the callback returns to the same hostname that
+started authentication.
+
 ### Optional live RLS checks
 
 The Supabase integration tests can verify upcoming-content visibility and
